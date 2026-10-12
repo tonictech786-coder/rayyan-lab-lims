@@ -3154,8 +3154,8 @@ app.get('/api/doctor-report-link/:token',async(req,res)=>{
 // ===== END DOCTOR PORTAL STAGE 2 =====
 
 
-app.use(express.static(path.join(__dirname,'../frontend')));
-app.get('*',(_req,res)=>res.sendFile(path.join(__dirname,'../frontend/index.html')));
+app.use(express.static(__dirname));
+app.get('*', (req, res) => res.sendFile(path.join(__dirname, 'index.html')));
 Promise.all([ensurePoint8AccountingSchema(),ensurePoint9StockSchema(),ensurePoint10QcSchema()]).then(()=>app.listen(process.env.PORT||3000,()=>console.log(`RAYYAN LAB LIMS API listening on ${process.env.PORT||3000}`))).catch(e=>{console.error('Database schema init failed:',e);process.exit(1)});
 
 
