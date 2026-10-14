@@ -2395,6 +2395,42 @@ function buildPackedReportPages(tests){
      reportFooterHtml()+
    `</div>`
  ).join("");
+
+ /* v182: verify REAL rendered content against footer before accepting a pack.
+    An overflowing .report-page-main is clipped by design, so move the WHOLE
+    last test to the next page instead of losing its final parameter rows. */
+ const maxPasses=Math.max(2,tests.length+2);
+ for(let pass=0;pass<maxPasses;pass++){
+   let moved=false;
+   const pages=[...paper.querySelectorAll(":scope > .report-page")];
+   for(let pageIndex=0;pageIndex<pages.length;pageIndex++){
+     const page=pages[pageIndex];
+     const main=page.querySelector(".report-page-main");
+     const footer=page.querySelector(":scope > .report-footer-block");
+     const sectionsOnPage=[...main.querySelectorAll(":scope > .report-section")];
+     if(!footer||!sectionsOnPage.length)continue;
+     const last=sectionsOnPage[sectionsOnPage.length-1];
+     const bottom=last.getBoundingClientRect().bottom;
+     const footerTop=footer.getBoundingClientRect().top;
+     // Allow a few pixels for rounding, but never allow text under the footer.
+     if(bottom<=footerTop-5)continue;
+     if(groups[pageIndex]?.length>1){
+       const shifted=groups[pageIndex].pop();
+       if(groups[pageIndex+1])groups[pageIndex+1].unshift(shifted);
+       else groups.push([shifted]);
+       moved=true;
+       break;
+     }
+     // A single complete test must never be silently clipped.
+     console.warn("RAYYAN report: single test exceeds page content area:",groups[pageIndex]?.[0]?.name);
+   }
+   if(!moved)break;
+   paper.innerHTML=groups.map(g=>
+     `<div class="report-page"><div class="report-page-main">`+
+       reportHeaderHtml()+g.map(reportSectionHtml).join("")+`</div>`+
+       reportFooterHtml()+`</div>`
+   ).join("");
+ }
 }
 async function previewReport(){
  if(!activeRecord||!activeRecord.tests.length)return;
