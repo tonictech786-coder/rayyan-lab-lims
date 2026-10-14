@@ -928,6 +928,26 @@ main{width:100%!important;max-width:1500px;margin:0 auto;padding:22px!important}
 }
 </style>
 <!-- END RAYYAN_V181_CBC_COMPACT_GRAPH_READABLE_RESULTS -->
+
+<!-- RAYYAN_V185_CBC_HEADER_ALIGNMENT_START -->
+<style id="rayyan-v185-cbc-header-alignment">
+/* Only the first three columns' integrated title/header are adjusted.
+   Result header and all result cells retain their existing geometry. */
+#reportPreview .report-section.p7s2-integrated-profile .p7s2-profile-title-cell > .v160-assay-group{
+  margin:0 0 3px!important;
+  padding:2px 5px!important;
+  font-size:10px!important;
+  line-height:1.15!important;
+}
+#reportPreview .report-section.p7s2-integrated-profile .p7s2-profile-title-cell .p7s2-profile-title{
+  margin:0!important;
+  line-height:1.12!important;
+}
+#reportPreview .report-section.p7s2-integrated-profile .p7s2-column-head th{
+  vertical-align:middle!important;
+}
+</style>
+<!-- RAYYAN_V185_CBC_HEADER_ALIGNMENT_END -->
 </head>
 <body>
 <script>document.documentElement.classList.add("rayyan-auth-pending");</script>
@@ -2129,7 +2149,10 @@ function reportSectionHtml(t){
    <div class="integrated-result-meta"><span class="integrated-result-label">Time</span><span>${escapeHtml(timeText)}</span></div>
  </div>`;
 
- let html=`<div class="report-section"><h3>${escapeHtml(t.name)}</h3>`;
+ const rawDepartment=String(t.department||t.test_department||'').trim();
+ const reportName=String(t.name||'');
+ const department=rawDepartment || (/\bCBC\b|complete blood count/i.test(reportName)?'HEMATOLOGY':/liver function tests|renal function tests|lipid profile|^uric acid$/i.test(reportName)?'CHEMISTRY':'');
+ let html=`<div class="report-section">${department?`<div class="v160-assay-group">${escapeHtml(department)}</div>`:''}<h3>${escapeHtml(t.name)}</h3>`;
  html+=`<div class="result-table-wrap"><table class="report-table integrated-result-table"><colgroup><col style="width:43%"><col style="width:10%"><col style="width:29%"><col style="width:18%"></colgroup><thead>`;
  html+=`<tr><th>TEST</th><th>UNIT</th><th>REFERENCE RANGE</th><th class="result-col integrated-result-column-head">${resultHeader}</th></tr></thead><tbody>`;
 
@@ -2203,233 +2226,45 @@ function selectedPrintTests(){
 function buildPackedReportPages(tests){
  const paper=document.getElementById("reportPreview");
  if(!paper)return;
-
- /*
-   POINT 7C STAGE 3
-   Measure page chrome once, measure every complete test section
-   independently, then pack section heights cumulatively.
- */
- /*
-   POINT7_V145_REAL_PREVIEW_MEASUREMENT_CONTEXT
-
-   The hidden measurement page must live under the same
-   #reportPreview CSS selector context as the real report.
-   Otherwise rules such as:
-     #reportPreview .report-page ...
-   are missing during measurement and section heights become
-   different from the final rendered report.
- */
- const measureHost=document.createElement("div");
- measureHost.id="reportPreviewMeasureHost";
-
- const measure=document.createElement("div");
- measure.className="report-page";
-
- /*
-   Disable the later @media screen rules only for this hidden
-   measurement page. We explicitly reproduce the A4 print geometry.
- */
- measure.style.cssText=
-   "position:absolute;left:-10000px;top:0;"+
-   "width:210mm;height:297mm;min-height:297mm;max-height:297mm;"+
-   "box-sizing:border-box;padding:0 9mm 6mm;"+
-   "display:flex;flex-direction:column;overflow:visible;visibility:hidden;pointer-events:none;";
-
- /*
-   POINT 7 FINAL PACKING FIX
-   Measurement must reproduce the real report-page-main hierarchy,
-   otherwise CSS targeting .report-page-main gives false heights.
- */
- measure.innerHTML=
-   `<div class="report-page-main" id="p7cMain">`+
-     `<div id="p7cChrome">`+
-       reportHeaderHtml()+
-     `</div>`+
-     `<div id="p7cSections"></div>`+
-   `</div>`+
-   reportFooterHtml();
-
- /*
-   Give the hidden host the reportPreview selector context without
-   creating a duplicate #reportPreview id in the live document.
- */
- /*
-   POINT7_V146_TRUE_REPORTPREVIEW_CONTEXT
-
-   Final report geometry uses many selectors beginning with
-   #reportPreview. During hidden measurement, temporarily transfer
-   that selector identity from the visible paper to the hidden host.
-   This makes measurement use the SAME effective CSS as the final
-   rendered report without leaving duplicate IDs in the document.
- */
- measureHost.className="p7c-measure-host";
- measureHost.style.cssText=
-   "position:absolute;left:-10000px;top:0;visibility:hidden;pointer-events:none;";
-
- paper.id="reportPreviewLive";
- measureHost.id="reportPreview";
-
- document.body.appendChild(measureHost);
- measureHost.appendChild(measure);
-
- const main=measure.querySelector("#p7cMain");
- const chrome=measure.querySelector("#p7cChrome");
- const sections=measure.querySelector("#p7cSections");
- const footer=measure.querySelector(".report-footer-block");
-
- if(!chrome || !sections || !footer){
-   measureHost.remove();
-   paper.id="reportPreview";
-   console.error("POINT 7C Stage 3: measurement DOM unavailable.");
-   return;
- }
-
- /*
-   Actual A4 inner height after page padding.
- */
- const pageStyle=getComputedStyle(measure);
- const innerHeight=
-   measure.getBoundingClientRect().height -
-   parseFloat(pageStyle.paddingTop||0) -
-   parseFloat(pageStyle.paddingBottom||0);
-
- /*
-   Header + patient information are already together inside
-   reportHeaderHtml(). Footer is measured independently.
- */
- const chromeHeight=chrome.getBoundingClientRect().height;
- const footerStyle=getComputedStyle(footer);
- const footerHeight=
-   footer.getBoundingClientRect().height +
-   parseFloat(footerStyle.marginTop||0) +
-   parseFloat(footerStyle.marginBottom||0);
-
- /*
-   Small safety reserve prevents fractional-pixel clipping.
-   Capacity is the real A4 main content area after header/footer.
- */
- const safety=18; /* v181: extra measured reserve for graph/footer clearance */
- const sectionCapacity=Math.max(
-   0,
-   innerHeight-chromeHeight-footerHeight-safety
- );
-
- /*
-   Keep measurement main unconstrained while individual sections
-   are measured; packing itself decides the A4 grouping.
- */
- if(main){
-   main.style.height="auto";
-   main.style.minHeight="0";
-   main.style.overflow="visible";
- }
-
- /*
-   POINT7_V144_CUMULATIVE_AUTOFIT
-
-   Measure the COMPLETE candidate group exactly as it will appear
-   on one report page.
-
-   Rule:
-   - if current tests + next complete test fit -> same page
-   - otherwise -> next page
-   - never deliberately split a complete test/profile
- */
- function measureGroup(group){
-   sections.innerHTML=group.map(reportSectionHtml).join("");
-
-   // Measure the actual occupied vertical span, not a sum of margins.
-   // CSS adjacent margins can collapse; summing them overestimates height
-   // and creates unnecessary pages.  The parent has no own padding.
-   const children=[...sections.children];
-   if(!children.length)return 0;
-   const first=children[0],last=children[children.length-1];
-   const firstStyle=getComputedStyle(first);
-   const lastStyle=getComputedStyle(last);
-   const start=first.getBoundingClientRect().top -
-     (parseFloat(firstStyle.marginTop)||0);
-   const end=last.getBoundingClientRect().bottom +
-     (parseFloat(lastStyle.marginBottom)||0);
-   return Math.max(0,end-start);
- }
-
+ /* v184: measure real, visible report pages, not an off-screen approximation.
+    A complete section is only accepted when its lowest descendant clears the
+    footer and fits the A4 main content box. No post-pack forced repagination. */
  const groups=[];
+ const footerReserve=8; // physical pixel clearance above footer
+ const render=(items)=>{
+   paper.innerHTML=`<div class="report-page"><div class="report-page-main">${reportHeaderHtml()}${items.map(reportSectionHtml).join("")}</div>${reportFooterHtml()}</div>`;
+   return paper.querySelector('.report-page');
+ };
+ const fits=(items)=>{
+   const page=render(items);
+   const main=page.querySelector('.report-page-main');
+   const footer=page.querySelector(':scope > .report-footer-block');
+   const sections=[...main.querySelectorAll(':scope > .report-section')];
+   if(!main||!footer||!sections.length)return false;
+   const end=Math.max(...sections.map(section=>{
+     const nodes=[section,...section.querySelectorAll('*')];
+     return Math.max(...nodes.map(n=>n.getBoundingClientRect().bottom));
+   }));
+   const footerTop=footer.getBoundingClientRect().top;
+   const mainBottom=main.getBoundingClientRect().bottom;
+   return end<=Math.min(footerTop,mainBottom)-footerReserve;
+ };
  let current=[];
-
  for(const t of tests){
-
-   if(!current.length){
-     current=[t];
-     continue;
-   }
-
-   const candidate=[...current,t];
-   const candidateHeight=measureGroup(candidate);
-
-   /*
-     Add the next test only when the entire candidate group
-     fits inside the real section capacity.
-   */
-   if(candidateHeight <= sectionCapacity){
-     current=candidate;
-   }else{
-     groups.push(current);
-     current=[t];
-   }
+   if(!current.length){current=[t];continue;}
+   if(fits([...current,t]))current.push(t);
+   else{groups.push(current);current=[t];}
  }
-
  if(current.length)groups.push(current);
-
- /*
-   Restore the live report identity immediately after measurement.
- */
- measureHost.remove();
- paper.id="reportPreview";
-
- paper.innerHTML=groups.map(g=>
-   `<div class="report-page">`+
-     `<div class="report-page-main">`+
-       reportHeaderHtml()+
-       g.map(reportSectionHtml).join("")+
-     `</div>`+
-     reportFooterHtml()+
-   `</div>`
- ).join("");
-
- /* v183: Validate only actual MAIN clipping, not the footer's visual top.
-    Footer-top comparisons falsely rejected correctly packed tests because
-    flex layout and page-margin geometry differ from content coordinates. */
- const maxPasses=Math.max(2,tests.length+2);
- for(let pass=0;pass<maxPasses;pass++){
-   let moved=false;
-   const pages=[...paper.querySelectorAll(":scope > .report-page")];
-   for(let pageIndex=0;pageIndex<pages.length;pageIndex++){
-     const main=pages[pageIndex].querySelector(":scope > .report-page-main");
-     if(!main)continue;
-     const last=[...main.querySelectorAll(":scope > .report-section")].pop();
-     if(!last)continue;
-     const bottom=last.getBoundingClientRect().bottom;
-     const mainBottom=main.getBoundingClientRect().bottom;
-     // Move only if actual content extends outside its clipped main box.
-     if(bottom<=mainBottom-2)continue;
-     if(groups[pageIndex]?.length>1){
-       const shifted=groups[pageIndex].pop();
-       if(groups[pageIndex+1])groups[pageIndex+1].unshift(shifted);
-       else groups.push([shifted]);
-       moved=true;
-       break;
-     }
-     console.warn("RAYYAN report: single test exceeds page content area:",groups[pageIndex]?.[0]?.name);
-   }
-   if(!moved)break;
-   paper.innerHTML=groups.map(g=>
-     `<div class="report-page"><div class="report-page-main">`+
-       reportHeaderHtml()+g.map(reportSectionHtml).join("")+`</div>`+
-       reportFooterHtml()+`</div>`
-   ).join("");
+ // If a single large profile is too tall, do not silently discard rows.
+ for(const group of groups){
+   if(group.length===1&&!fits(group))
+     console.warn('RAYYAN v184: single profile exceeds printable content area:',group[0]?.name);
  }
-
+ paper.innerHTML=groups.map(g=>`<div class="report-page"><div class="report-page-main">${reportHeaderHtml()}${g.map(reportSectionHtml).join("")}</div>${reportFooterHtml()}</div>`).join('');
+ window.__RAYYAN_PAGINATION_VERSION='v184-live-layout';
 }
+
 async function previewReport(){
  if(!activeRecord||!activeRecord.tests.length)return;
  document.getElementById("reportPreviewCard").style.display="block";
@@ -11060,19 +10895,22 @@ body.rayyan-auth-ready #rayyanSessionBar{display:flex}
       Locate the external profile heading generated by the
       existing report builder.
     */
-    const headingMatch =
-      html.match(/<div class="report-section"><h3>([\s\S]*?)<\/h3>/i);
-
+    // V185: Department label is optional and belongs WITH the test title
+    // inside the first three header columns.  Previously its presence
+    // prevented the CBC-style integration regex from matching at all.
+    const headingMatch = html.match(
+      /<div class="report-section">\s*(<div class="v160-assay-group">[\s\S]*?<\/div>)?\s*<h3>([\s\S]*?)<\/h3>/i
+    );
     if(!headingMatch) return html;
 
-    const titleHtml=headingMatch[1];
+    const departmentHtml=headingMatch[1]||'';
+    const titleHtml=headingMatch[2];
 
-    /*
-      Mark the existing section/title rather than deleting content.
-    */
+    // Retain the existing department and title content, but relocate both
+    // into the integrated header; leave the Result column untouched.
     html=html.replace(
-      '<div class="report-section"><h3>',
-      '<div class="report-section p7s2-integrated-profile"><h3 class="p7s2-original-title">'
+      headingMatch[0],
+      '<div class="report-section p7s2-integrated-profile"><h3 class="p7s2-original-title">'+titleHtml+'</h3>'
     );
 
     /*
@@ -11098,7 +10936,7 @@ body.rayyan-auth-ready #rayyanSessionBar{display:flex}
       '<thead>' +
         '<tr class="p7s2-profile-head-row">' +
           '<th colspan="3" class="p7s2-profile-title-cell">' +
-            '<div class="p7s2-profile-title">' + titleHtml + '</div>' +
+            departmentHtml + '<div class="p7s2-profile-title">' + titleHtml + '</div>' +
           '</th>' +
           '<th rowspan="2" class="result-col integrated-result-column-head p7s2-result-header-cell">' +
             resultHeader +
@@ -12881,3 +12719,97 @@ function printProReport(key){const d=proReportData[key];if(!d)return alert('Plea
 }
 </style>
 <!-- END POINT12 V165 -->
+
+<!-- RAYYAN V186: final department/title alignment after all legacy report wrappers -->
+<style id="rayyan-v186-department-placement">
+#reportPreview .report-section.p7s2-integrated-profile .p7s2-profile-title-cell{
+  vertical-align:top!important;
+  padding-top:2px!important;
+  padding-bottom:2px!important;
+  background:#fff!important;
+}
+#reportPreview .report-section.p7s2-integrated-profile .p7s2-profile-title-cell > .v160-assay-group{
+  display:block!important;
+  margin:0 0 2px!important;
+  padding:0 0 0 5px!important;
+  border-left:3px solid #244f7d!important;
+  background:transparent!important;
+  line-height:1.12!important;
+}
+#reportPreview .report-section.p7s2-integrated-profile .p7s2-profile-title-cell > .p7s2-profile-title{
+  margin:0!important;
+  padding:0!important;
+  line-height:1.12!important;
+}
+#reportPreview .report-section.p7s2-integrated-profile > .v160-assay-group{display:none!important}
+</style>
+<script id="rayyan-v186-department-placement">
+(function(){
+  'use strict';
+  const previous=window.reportSectionHtml;
+  if(typeof previous!=='function')return;
+  window.reportSectionHtml=function(){
+    const html=previous.apply(this,arguments);
+    if(typeof html!=='string'||!html.includes('p7s2-integrated-profile'))return html;
+    try{
+      const host=document.createElement('div');host.innerHTML=html;
+      const section=host.querySelector('.report-section.p7s2-integrated-profile');
+      const cell=section?.querySelector('.p7s2-profile-title-cell');
+      if(!section||!cell)return html;
+      const external=section.querySelector(':scope > .v160-assay-group');
+      const inside=cell.querySelector(':scope > .v160-assay-group');
+      if(external){
+        if(!inside)cell.insertBefore(external,cell.firstChild);
+        else external.remove();
+      }
+      return host.innerHTML;
+    }catch(err){console.warn('V186 heading placement:',err);return html}
+  };
+})();
+</script>
+<!-- END RAYYAN V186 -->
+
+<!-- RAYYAN V187: department label in the free space above the clinical header.
+     Scope: integrated profile heading ONLY. Result column and pagination untouched. -->
+<style id="rayyan-v187-department-prominence">
+/* Put the department in the previously unused strip ABOVE the title/header.
+   Do not change row height or the established four-column widths. */
+#reportPreview .report-section.p7s2-integrated-profile .p7s2-profile-title-cell{
+  position:relative!important;
+  overflow:visible!important;
+}
+#reportPreview .report-section.p7s2-integrated-profile .p7s2-profile-title-cell > .v160-assay-group{
+  position:absolute!important;
+  top:-19px!important;
+  left:0!important;
+  right:auto!important;
+  width:max-content!important;
+  max-width:100%!important;
+  margin:0!important;
+  padding:1px 6px!important;
+  border-left:4px solid #244f7d!important;
+  background:#fff!important;
+  color:#244f7d!important;
+  font-size:13px!important;
+  font-weight:900!important;
+  line-height:1.15!important;
+  letter-spacing:.55px!important;
+  white-space:nowrap!important;
+  text-transform:uppercase!important;
+  z-index:2!important;
+}
+/* Reserve the department strip inside the section's existing top spacing,
+   without changing the Result/Tracking header or its rowspan. */
+#reportPreview .report-section.p7s2-integrated-profile{
+  margin-top:20px!important;
+}
+</style>
+<!-- END RAYYAN V187 -->
+
+<!-- RAYYAN V188: thin divider between test title and TEST/UNIT/REFERENCE RANGE only -->
+<style id="rayyan-v188-clinical-heading-divider">
+#reportPreview .report-section.p7s2-integrated-profile .p7s2-column-head > th:nth-child(-n+3){
+  border-top:1px solid #c5d0db!important;
+}
+</style>
+<!-- END RAYYAN V188 -->
