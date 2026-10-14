@@ -888,6 +888,46 @@ main{width:100%!important;max-width:1500px;margin:0 auto;padding:22px!important}
 }
 </style>
 <!-- RAYYAN_V180_FOOTER_LFT_READABILITY_END -->
+
+<!-- RAYYAN_V181_CBC_COMPACT_GRAPH_READABLE_RESULTS -->
+<style id="rayyan-v181-cbc-compact-safe">
+/* Same rules apply to the hidden #reportPreview measurement host and live pages.
+   Never shrink the clinical result table or test names to fit a page. */
+#reportPreview .v179-cbc-graph {
+  column-gap:10px!important;row-gap:0!important;
+  margin-top:3px!important;padding:0 2px!important;
+}
+#reportPreview .v179-cbc-graph .full-result-graph-title-v41 {
+  font-size:12px!important;margin-bottom:2px!important;
+  padding:2px 5px!important;line-height:1.15!important;
+}
+#reportPreview .v179-cbc-graph .graph-row-v41 {
+  grid-template-rows:auto 9px!important;
+  gap:1px 5px!important;
+  padding:1px 3px 2px!important;
+  margin:0!important;
+  align-content:center!important;
+}
+#reportPreview .v179-cbc-graph .graph-test-v41 {
+  font-size:10.5px!important;line-height:1.08!important;
+  font-weight:700!important;
+}
+#reportPreview .v179-cbc-graph .graph-scale-v41 {
+  height:7px!important;min-height:7px!important;
+}
+#reportPreview .v179-cbc-graph .graph-value-v41 {
+  font-size:10px!important;font-weight:800!important;line-height:1.05!important;
+}
+#reportPreview .v179-cbc-graph .graph-status-v41 {
+  font-size:9px!important;line-height:1.05!important;
+}
+/* Keep results and test titles at the approved v180 readable size. */
+#reportPreview .report-page .report-section .report-table th,
+#reportPreview .report-page .report-section .report-table td {
+  font-size:11px!important;line-height:1.18!important;
+}
+</style>
+<!-- END RAYYAN_V181_CBC_COMPACT_GRAPH_READABLE_RESULTS -->
 </head>
 <body>
 <script>document.documentElement.classList.add("rayyan-auth-pending");</script>
@@ -2193,7 +2233,7 @@ function buildPackedReportPages(tests){
    "position:absolute;left:-10000px;top:0;"+
    "width:210mm;height:297mm;min-height:297mm;max-height:297mm;"+
    "box-sizing:border-box;padding:0 9mm 6mm;"+
-   "display:block;overflow:visible;visibility:hidden;pointer-events:none;";
+   "display:flex;flex-direction:column;overflow:visible;visibility:hidden;pointer-events:none;";
 
  /*
    POINT 7 FINAL PACKING FIX
@@ -2268,7 +2308,7 @@ function buildPackedReportPages(tests){
    Small safety reserve prevents fractional-pixel clipping.
    Capacity is the real A4 main content area after header/footer.
  */
- const safety=6;
+ const safety=18; /* v181: extra measured reserve for graph/footer clearance */
  const sectionCapacity=Math.max(
    0,
    innerHeight-chromeHeight-footerHeight-safety
@@ -2298,18 +2338,19 @@ function buildPackedReportPages(tests){
  function measureGroup(group){
    sections.innerHTML=group.map(reportSectionHtml).join("");
 
-   let total=0;
-
-   [...sections.children].forEach(section=>{
-     const rect=section.getBoundingClientRect();
-     const cs=getComputedStyle(section);
-
-     total += rect.height +
-       parseFloat(cs.marginTop||0) +
-       parseFloat(cs.marginBottom||0);
-   });
-
-   return total;
+   // Measure the actual occupied vertical span, not a sum of margins.
+   // CSS adjacent margins can collapse; summing them overestimates height
+   // and creates unnecessary pages.  The parent has no own padding.
+   const children=[...sections.children];
+   if(!children.length)return 0;
+   const first=children[0],last=children[children.length-1];
+   const firstStyle=getComputedStyle(first);
+   const lastStyle=getComputedStyle(last);
+   const start=first.getBoundingClientRect().top -
+     (parseFloat(firstStyle.marginTop)||0);
+   const end=last.getBoundingClientRect().bottom +
+     (parseFloat(lastStyle.marginBottom)||0);
+   return Math.max(0,end-start);
  }
 
  const groups=[];
