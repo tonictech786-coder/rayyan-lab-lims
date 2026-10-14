@@ -2396,24 +2396,22 @@ function buildPackedReportPages(tests){
    `</div>`
  ).join("");
 
- /* v182: verify REAL rendered content against footer before accepting a pack.
-    An overflowing .report-page-main is clipped by design, so move the WHOLE
-    last test to the next page instead of losing its final parameter rows. */
+ /* v183: Validate only actual MAIN clipping, not the footer's visual top.
+    Footer-top comparisons falsely rejected correctly packed tests because
+    flex layout and page-margin geometry differ from content coordinates. */
  const maxPasses=Math.max(2,tests.length+2);
  for(let pass=0;pass<maxPasses;pass++){
    let moved=false;
    const pages=[...paper.querySelectorAll(":scope > .report-page")];
    for(let pageIndex=0;pageIndex<pages.length;pageIndex++){
-     const page=pages[pageIndex];
-     const main=page.querySelector(".report-page-main");
-     const footer=page.querySelector(":scope > .report-footer-block");
-     const sectionsOnPage=[...main.querySelectorAll(":scope > .report-section")];
-     if(!footer||!sectionsOnPage.length)continue;
-     const last=sectionsOnPage[sectionsOnPage.length-1];
+     const main=pages[pageIndex].querySelector(":scope > .report-page-main");
+     if(!main)continue;
+     const last=[...main.querySelectorAll(":scope > .report-section")].pop();
+     if(!last)continue;
      const bottom=last.getBoundingClientRect().bottom;
-     const footerTop=footer.getBoundingClientRect().top;
-     // Allow a few pixels for rounding, but never allow text under the footer.
-     if(bottom<=footerTop-5)continue;
+     const mainBottom=main.getBoundingClientRect().bottom;
+     // Move only if actual content extends outside its clipped main box.
+     if(bottom<=mainBottom-2)continue;
      if(groups[pageIndex]?.length>1){
        const shifted=groups[pageIndex].pop();
        if(groups[pageIndex+1])groups[pageIndex+1].unshift(shifted);
@@ -2421,7 +2419,6 @@ function buildPackedReportPages(tests){
        moved=true;
        break;
      }
-     // A single complete test must never be silently clipped.
      console.warn("RAYYAN report: single test exceeds page content area:",groups[pageIndex]?.[0]?.name);
    }
    if(!moved)break;
@@ -2431,6 +2428,7 @@ function buildPackedReportPages(tests){
        reportFooterHtml()+`</div>`
    ).join("");
  }
+
 }
 async function previewReport(){
  if(!activeRecord||!activeRecord.tests.length)return;
@@ -12100,7 +12098,12 @@ function printProReport(key){const d=proReportData[key];if(!d)return alert('Plea
     });
     const department=String(t?.department||t?.test_department||
       (Array.isArray(match)?match[2]:match?.department)||'').trim();
-    return department && department.toLowerCase()!==name ? department : '';
+    if(department && department.toLowerCase()!==name)return department;
+    // Staging fallback for established routine profiles only; do not infer
+    // department from arbitrary test names or alter Test Master records.
+    if(/\bcbc\b|complete blood count/i.test(name))return 'HEMATOLOGY';
+    if(/liver function tests|renal function tests|lipid profile|^uric acid$/i.test(name))return 'CHEMISTRY';
+    return '';
   }
   function currentTest(){
     try{return activeRecord?.tests?.[v55TestIndex]||null}catch(e){return null}
