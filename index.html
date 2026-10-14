@@ -2226,33 +2226,42 @@ function selectedPrintTests(){
 function buildPackedReportPages(tests){
  const paper=document.getElementById('reportPreview');
  if(!paper)return;
- // v191: Measure the LAST content boundary, not the fixed-height main box.
- // v190 compared main.scrollHeight (at least main.clientHeight even when
- // nearly empty) against main.clientHeight minus clearance, so every pair
- // was rejected. Keep the approved A4/header/footer geometry untouched.
+ // v192: Measure every complete section, including its final table row,
+ // graph and note. A section may visually overflow even when its outer
+ // border rectangle appears to fit. Never accept a partially visible test.
  const groups=[];
- const clearance=8;
+ const clearance=10;
  const render=(items)=>{
    paper.innerHTML=`<div class="report-page"><div class="report-page-main">${reportHeaderHtml()}${items.map(reportSectionHtml).join('')}</div>${reportFooterHtml()}</div>`;
    return paper.querySelector('.report-page');
  };
  const fits=(items)=>{
    const page=render(items);
-   const main=page.querySelector('.report-page-main');
-   const footer=page.querySelector(':scope > .report-footer-block');
+   const main=page?.querySelector('.report-page-main');
+   const footer=page?.querySelector(':scope > .report-footer-block');
+   if(!main||!footer||page.getBoundingClientRect().width<100)return false;
    const sections=[...main.querySelectorAll(':scope > .report-section')];
-   if(!main||!footer||!sections.length)return false;
-   // A flex main fills the entire available space even with only one row.
-   // Its scrollHeight therefore cannot represent the height of the tests.
-   // Use the actual bottom edge of the last complete report-section instead.
+   if(sections.length!==items.length)return false;
    const footerTop=footer.getBoundingClientRect().top;
-   const contentBottom=sections[sections.length-1].getBoundingClientRect().bottom;
    const mainTop=main.getBoundingClientRect().top;
-   // Defensive guard against detached/zero-width layout measurements.
-   if(!Number.isFinite(contentBottom)||!Number.isFinite(footerTop)||
-      footerTop<=mainTop||page.getBoundingClientRect().width<100)return false;
-   return contentBottom+clearance<=footerTop;
-
+   if(!Number.isFinite(footerTop)||footerTop<=mainTop)return false;
+   for(const section of sections){
+     // The deepest visible elements detect overflow that a clipped section
+     // wrapper can otherwise conceal (e.g. last Creatinine/eGFR rows).
+     const targets=[section,...section.querySelectorAll('tbody tr, .graph-row-v41, .report-note, .report-test-interpretation, .v79-print-param-interpretation')];
+     for(const el of targets){
+       const rect=el.getBoundingClientRect();
+       if(!Number.isFinite(rect.bottom)||rect.bottom+clearance>footerTop)return false;
+     }
+     if(section.scrollHeight>section.clientHeight+2 &&
+        getComputedStyle(section).overflowY!=='visible')return false;
+     const tables=section.querySelectorAll('table.report-table');
+     for(const table of tables){
+       const wrap=table.closest('.result-table-wrap');
+       if(wrap && table.getBoundingClientRect().bottom>wrap.getBoundingClientRect().bottom+2)return false;
+     }
+   }
+   return true;
  };
  let current=[];
  for(const test of tests){
@@ -2262,9 +2271,9 @@ function buildPackedReportPages(tests){
  }
  if(current.length)groups.push(current);
  const oversized=groups.filter(g=>g.length===1&&!fits(g));
- if(oversized.length)console.warn('RAYYAN: profiles exceeding fixed A4 result area:',oversized.map(g=>g[0]?.name));
+ if(oversized.length)console.warn('RAYYAN v192: Single test exceeds A4 result area:',oversized.map(g=>g[0]?.name));
  paper.innerHTML=groups.map(g=>`<div class="report-page"><div class="report-page-main">${reportHeaderHtml()}${g.map(reportSectionHtml).join('')}</div>${reportFooterHtml()}</div>`).join('');
- window.__RAYYAN_PAGINATION_VERSION='v191-content-boundary-fit';
+ window.__RAYYAN_PAGINATION_VERSION='v192-complete-section-boundary';
 }
 
 async function previewReport(){
@@ -2362,7 +2371,7 @@ async function commandPrint(){
 
  setTimeout(()=>window.print(),150);
 }
-function printSelectedReports(){const tests=selectedPrintTests();if(!tests.length){alert("Please select at least one test.");return;}buildPackedReportPages(tests);setTimeout(()=>window.print(),150);}
+async function printSelectedReports(){const tests=selectedPrintTests();if(!tests.length){alert("Please select at least one test.");return;}await preloadReportParameters(tests);buildPackedReportPages(tests);setTimeout(()=>window.print(),150);}
 function printReport(){openPrintCommand();}
 window.addEventListener("load",()=>setTimeout(renderResultQueue,300));
 </script><script>
