@@ -2224,15 +2224,16 @@ function selectedPrintTests(){
  return checks.filter(x=>x.checked).map(x=>activeRecord.tests[Number(x.dataset.index)]).filter(Boolean);
 }
 function buildPackedReportPages(tests){
- const paper=document.getElementById("reportPreview");
+ const paper=document.getElementById('reportPreview');
  if(!paper)return;
- /* v184: measure real, visible report pages, not an off-screen approximation.
-    A complete section is only accepted when its lowest descendant clears the
-    footer and fits the A4 main content box. No post-pack forced repagination. */
+ // v191: Measure the LAST content boundary, not the fixed-height main box.
+ // v190 compared main.scrollHeight (at least main.clientHeight even when
+ // nearly empty) against main.clientHeight minus clearance, so every pair
+ // was rejected. Keep the approved A4/header/footer geometry untouched.
  const groups=[];
- const footerReserve=8; // physical pixel clearance above footer
+ const clearance=8;
  const render=(items)=>{
-   paper.innerHTML=`<div class="report-page"><div class="report-page-main">${reportHeaderHtml()}${items.map(reportSectionHtml).join("")}</div>${reportFooterHtml()}</div>`;
+   paper.innerHTML=`<div class="report-page"><div class="report-page-main">${reportHeaderHtml()}${items.map(reportSectionHtml).join('')}</div>${reportFooterHtml()}</div>`;
    return paper.querySelector('.report-page');
  };
  const fits=(items)=>{
@@ -2241,28 +2242,29 @@ function buildPackedReportPages(tests){
    const footer=page.querySelector(':scope > .report-footer-block');
    const sections=[...main.querySelectorAll(':scope > .report-section')];
    if(!main||!footer||!sections.length)return false;
-   const end=Math.max(...sections.map(section=>{
-     const nodes=[section,...section.querySelectorAll('*')];
-     return Math.max(...nodes.map(n=>n.getBoundingClientRect().bottom));
-   }));
+   // A flex main fills the entire available space even with only one row.
+   // Its scrollHeight therefore cannot represent the height of the tests.
+   // Use the actual bottom edge of the last complete report-section instead.
    const footerTop=footer.getBoundingClientRect().top;
-   const mainBottom=main.getBoundingClientRect().bottom;
-   return end<=Math.min(footerTop,mainBottom)-footerReserve;
+   const contentBottom=sections[sections.length-1].getBoundingClientRect().bottom;
+   const mainTop=main.getBoundingClientRect().top;
+   // Defensive guard against detached/zero-width layout measurements.
+   if(!Number.isFinite(contentBottom)||!Number.isFinite(footerTop)||
+      footerTop<=mainTop||page.getBoundingClientRect().width<100)return false;
+   return contentBottom+clearance<=footerTop;
+
  };
  let current=[];
- for(const t of tests){
-   if(!current.length){current=[t];continue;}
-   if(fits([...current,t]))current.push(t);
-   else{groups.push(current);current=[t];}
+ for(const test of tests){
+   if(!current.length){current=[test];continue;}
+   if(fits([...current,test]))current.push(test);
+   else{groups.push(current);current=[test];}
  }
  if(current.length)groups.push(current);
- // If a single large profile is too tall, do not silently discard rows.
- for(const group of groups){
-   if(group.length===1&&!fits(group))
-     console.warn('RAYYAN v184: single profile exceeds printable content area:',group[0]?.name);
- }
- paper.innerHTML=groups.map(g=>`<div class="report-page"><div class="report-page-main">${reportHeaderHtml()}${g.map(reportSectionHtml).join("")}</div>${reportFooterHtml()}</div>`).join('');
- window.__RAYYAN_PAGINATION_VERSION='v184-live-layout';
+ const oversized=groups.filter(g=>g.length===1&&!fits(g));
+ if(oversized.length)console.warn('RAYYAN: profiles exceeding fixed A4 result area:',oversized.map(g=>g[0]?.name));
+ paper.innerHTML=groups.map(g=>`<div class="report-page"><div class="report-page-main">${reportHeaderHtml()}${g.map(reportSectionHtml).join('')}</div>${reportFooterHtml()}</div>`).join('');
+ window.__RAYYAN_PAGINATION_VERSION='v191-content-boundary-fit';
 }
 
 async function previewReport(){
