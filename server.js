@@ -2603,7 +2603,7 @@ app.get('/api/results', requireAuth, async (req,res)=>{
               tp.id AS parameter_id,tp.parameter_name,tp.unit,
               tp.ref_male,tp.ref_female,tp.ref_children,tp.sort_order,
               tr.result_value,tr.status,tr.entered_by,tr.entered_at,
-              tr.approved_by,tr.approved_at,it.result_remarks
+              tr.approved_by,tr.approved_at,it.result_remarks,it.crossmatch_donor_details
        FROM test_results tr
        JOIN invoice_tests it ON it.id=tr.invoice_test_id
        JOIN invoices i ON i.id=it.invoice_id
@@ -2620,6 +2620,23 @@ app.get('/api/results', requireAuth, async (req,res)=>{
     console.error('Load results error:',e);
     res.status(500).json({error:'Unable to load results'});
   }
+});
+
+// Donor metadata can exist even when no parameter results have been saved yet.
+app.get('/api/results/:invoiceNo/crossmatch-donors', requireAuth, async (req,res)=>{
+  try{
+    const admin=req.user.role==='Main Lab Admin';
+    if(!admin&&!req.user.centerId)return res.status(403).json({error:'No collection center assigned'});
+    const r=await pool.query(
+      `SELECT it.test_id,it.crossmatch_donor_details
+       FROM invoice_tests it JOIN invoices i ON i.id=it.invoice_id
+       JOIN patients p ON p.id=i.patient_id
+       JOIN tests t ON t.id=it.test_id
+       WHERE i.invoice_no=$1 AND ($2::boolean OR p.center_id=$3::uuid)
+       AND (t.code ILIKE '%CROSSMATCH%' OR t.name ILIKE '%CROSSMATCH%')`,
+      [req.params.invoiceNo,admin,req.user.centerId||null]);
+    return res.json({ok:true,donors:r.rows});
+  }catch(e){console.error('Load Crossmatch donors error:',e);return res.status(500).json({error:'Unable to load donor details'});}
 });
 
 app.put('/api/results/:invoiceNo/tests/:testId', requireAuth, requireResultWritePermission, async (req,res)=>{
@@ -2677,6 +2694,47 @@ app.put('/api/results/:invoiceNo/tests/:testId', requireAuth, requireResultWrite
     }
 
     const invoiceTestId=it.rows[0].invoice_test_id;
+
+    // Crossmatch metadata is stored against this specific invoice_tests row.
+    // Non-crossmatch writes never overwrite it; an omitted field preserves existing data.
+    if(Object.prototype.hasOwnProperty.call(req.body||{},'crossmatchDonorDetails')){
+      const test=await client.query('SELECT code,name FROM tests WHERE id=$1',[testId]);
+      const isCrossmatch=test.rowCount &&
+        (/CROSSMATCH/i.test(String(test.rows[0].code||'')) ||
+         /CROSSMATCH/i.test(String(test.rows[0].name||'')));
+      if(!isCrossmatch){
+        const err=new Error('Donor details are only accepted for Crossmatch tests');
+        err.httpStatus=400;
+        throw err;
+      }
+      const raw=req.body.crossmatchDonorDetails;
+      if(!raw || typeof raw!=='object' || Array.isArray(raw)){
+        const err=new Error('Invalid donor details object');err.httpStatus=400;throw err;
+      }
+      const allowed=['Donor Name / ID','Donor Age','Donor Gender','Donor Date of Collection',
+                     'HBsAg','Anti-HCV','HIV 1 & 2','VDRL'];
+      const donor={};
+      for(const key of allowed){
+        const v=raw[key];
+        if(v!==undefined && v!==null && typeof v!=='string'){
+          const err=new Error('Invalid donor detail: '+key);err.httpStatus=400;throw err;
+        }
+        donor[key]=String(v||'').trim().slice(0,160);
+      }
+      if(donor['Donor Age'] && !/^(?:[0-9]{1,3}(?:\s*(?:y|yr|yrs|years))?)$/i.test(donor['Donor Age'])){
+        const err=new Error('Donor age must be a valid age in years');err.httpStatus=400;throw err;
+      }
+      if(donor['Donor Gender'] && !['Male','Female'].includes(donor['Donor Gender'])){
+        const err=new Error('Invalid donor gender');err.httpStatus=400;throw err;
+      }
+      if(donor['Donor Date of Collection'] && !/^\d{4}-\d{2}-\d{2}$/.test(donor['Donor Date of Collection'])){
+        const err=new Error('Collection date must be YYYY-MM-DD');err.httpStatus=400;throw err;
+      }
+      await client.query(
+        'UPDATE invoice_tests SET crossmatch_donor_details=$2::jsonb WHERE id=$1',
+        [invoiceTestId,JSON.stringify(donor)]
+      );
+    }
 
     await client.query(
       'UPDATE invoice_tests SET result_remarks=$2 WHERE id=$1',
@@ -3034,9 +3092,9 @@ async function doctorLog(req,{doctorId=null,invoiceTestId=null,linkId=null,actio
 // Report is available only when at least one result exists AND every stored result is approved.
 const doctorApprovedSql=`EXISTS(SELECT 1 FROM test_results tr WHERE tr.invoice_test_id=it.id) AND NOT EXISTS(SELECT 1 FROM test_results tr WHERE tr.invoice_test_id=it.id AND (tr.status<>'approved' OR tr.approved_at IS NULL))`;
 async function doctorReport(invoiceTestId,doctorId=null){
-  const r=await pool.query(`SELECT it.id AS invoice_test_id,i.invoice_no,p.mr_number,p.patient_name,p.father_husband,p.phone,p.age,p.gender,p.ref_by,i.created_at AS registration_date,t.name AS test_name,it.result_remarks,d.name AS doctor_name FROM invoice_tests it JOIN invoices i ON i.id=it.invoice_id JOIN patients p ON p.id=i.patient_id JOIN doctors d ON d.id=p.doctor_id JOIN tests t ON t.id=it.test_id WHERE it.id=$1 AND ($2::bigint IS NULL OR p.doctor_id=$2) AND d.active=true AND ${doctorApprovedSql} LIMIT 1`,[invoiceTestId,doctorId]);
+  const r=await pool.query(`SELECT it.id AS invoice_test_id,i.invoice_no,p.mr_number,p.patient_name,p.father_husband,p.phone,p.cnic,p.registration_location,p.age,p.gender,p.ref_by,i.created_at AS registration_date,t.name AS test_name,t.department AS test_department,it.result_remarks,d.name AS doctor_name FROM invoice_tests it JOIN invoices i ON i.id=it.invoice_id JOIN patients p ON p.id=i.patient_id JOIN doctors d ON d.id=p.doctor_id JOIN tests t ON t.id=it.test_id WHERE it.id=$1 AND ($2::bigint IS NULL OR p.doctor_id=$2) AND d.active=true AND ${doctorApprovedSql} LIMIT 1`,[invoiceTestId,doctorId]);
   if(!r.rowCount)return null;
-  const values=await pool.query(`SELECT tp.parameter_name,tp.unit,tp.ref_male,tp.ref_female,tp.ref_children,tr.result_value,tr.approved_at FROM test_results tr JOIN test_parameters tp ON tp.id=tr.parameter_id WHERE tr.invoice_test_id=$1 AND tr.status='approved' AND tr.approved_at IS NOT NULL ORDER BY tp.sort_order,tp.id`,[invoiceTestId]);
+  const values=await pool.query(`SELECT tp.parameter_name,tp.unit,tp.ref_male,tp.ref_female,tp.ref_children,tp.sort_order,tr.result_value,tr.approved_at FROM test_results tr JOIN test_parameters tp ON tp.id=tr.parameter_id WHERE tr.invoice_test_id=$1 AND tr.status='approved' AND tr.approved_at IS NOT NULL ORDER BY tp.sort_order,tp.id`,[invoiceTestId]);
   return {...r.rows[0],results:values.rows};
 }
 app.post('/api/doctor-portal/login',doctorThrottle,async(req,res)=>{
@@ -3051,6 +3109,94 @@ app.post('/api/doctor-portal/login',doctorThrottle,async(req,res)=>{
     await doctorLog(req,{doctorId:a.doctor_id,action:'LOGIN',success:true});
     res.json({ok:true,token,doctor:{id:a.doctor_id,name:a.name}});
   }catch(e){console.error('Doctor login:',e);res.status(500).json({ok:false,error:'Login unavailable'});}
+});
+// Doctor Portal Stage 3: read-only patient/test progress; no billing fields.
+// Patient access is enforced by the authenticated doctor ID, not a client parameter.
+app.get('/api/doctor-portal/patients',doctorAuth,async(req,res)=>{
+  try{
+    const r=await pool.query(`
+      SELECT p.id AS patient_id,p.mr_number,p.patient_name,p.registration_at,
+             it.id AS invoice_test_id,t.name AS test_name,
+             CASE
+               WHEN EXISTS(SELECT 1 FROM test_results tr WHERE tr.invoice_test_id=it.id)
+                AND NOT EXISTS(SELECT 1 FROM test_results tr WHERE tr.invoice_test_id=it.id
+                  AND (tr.status<>'approved' OR tr.approved_at IS NULL)) THEN 'Approved'
+               WHEN EXISTS(SELECT 1 FROM test_results tr WHERE tr.invoice_test_id=it.id
+                  AND tr.status='saved') THEN 'Saved'
+               ELSE 'Pending'
+             END AS test_status
+      FROM patients p
+      JOIN doctors d ON d.id=p.doctor_id AND d.active=true
+      LEFT JOIN invoices i ON i.patient_id=p.id
+      LEFT JOIN invoice_tests it ON it.invoice_id=i.id
+      LEFT JOIN tests t ON t.id=it.test_id
+      WHERE p.doctor_id=$1
+      ORDER BY p.id DESC,it.id ASC
+      LIMIT 1000`,[req.doctor.id]);
+    const patients=new Map();
+    for(const row of r.rows){
+      let p=patients.get(row.patient_id);
+      if(!p){
+        p={patientId:row.patient_id,mrNumber:row.mr_number,
+           patientName:row.patient_name,registeredAt:row.registration_at,
+           status:'Registered',tests:[]};
+        patients.set(row.patient_id,p);
+      }
+      if(row.invoice_test_id){
+        p.tests.push({invoiceTestId:row.invoice_test_id,
+          testName:row.test_name,status:row.test_status,
+          reportAvailable:row.test_status==='Approved'});
+      }
+    }
+    for(const p of patients.values()){
+      if(p.tests.length){
+        p.status=p.tests.every(t=>t.status==='Approved')?'Approved':
+          p.tests.some(t=>t.status==='Saved')?'Saved':'Pending';
+      }
+    }
+    res.set('Cache-Control','no-store');
+    await doctorLog(req,{doctorId:req.doctor.id,action:'LIST_PATIENT_STATUS',success:true});
+    res.json({ok:true,patients:[...patients.values()]});
+  }catch(e){console.error('Doctor patient status:',e);
+    res.status(500).json({ok:false,error:'Unable to load patient status'});}
+});
+// Doctor Portal: invoice-wise test progress. This endpoint deliberately exposes
+// no result values for unapproved tests, and no invoice amounts or prices.
+app.get('/api/doctor-portal/invoice-progress',doctorAuth,async(req,res)=>{
+  try{
+    const r=await pool.query(`
+      SELECT i.id AS invoice_id,i.invoice_no,p.mr_number,p.patient_name,
+             it.id AS invoice_test_id,t.name AS test_name,
+             CASE WHEN ${doctorApprovedSql} THEN 'Approved'
+                  WHEN EXISTS(SELECT 1 FROM test_results tr
+                              WHERE tr.invoice_test_id=it.id AND tr.status='saved')
+                  THEN 'Saved' ELSE 'Pending' END AS test_status,
+             CASE WHEN ${doctorApprovedSql}
+                  THEN (SELECT MAX(tr.approved_at) FROM test_results tr
+                        WHERE tr.invoice_test_id=it.id)
+                  ELSE NULL END AS approved_at
+      FROM invoices i
+      JOIN patients p ON p.id=i.patient_id
+      JOIN doctors d ON d.id=p.doctor_id AND d.active=true
+      JOIN invoice_tests it ON it.invoice_id=i.id
+      JOIN tests t ON t.id=it.test_id
+      WHERE p.doctor_id=$1
+      ORDER BY i.id DESC,it.id ASC LIMIT 1500`,[req.doctor.id]);
+    const invoices=new Map();
+    for(const x of r.rows){
+      if(!invoices.has(x.invoice_id)) invoices.set(x.invoice_id,{
+        invoiceId:x.invoice_id,invoiceNo:x.invoice_no,mrNumber:x.mr_number,
+        patientName:x.patient_name,tests:[]});
+      invoices.get(x.invoice_id).tests.push({
+        invoiceTestId:x.invoice_test_id,testName:x.test_name,
+        status:x.test_status,approvedAt:x.approved_at,
+        reportAvailable:x.test_status==='Approved'});
+    }
+    res.set('Cache-Control','no-store');
+    await doctorLog(req,{doctorId:req.doctor.id,action:'LIST_INVOICE_PROGRESS',success:true});
+    return res.json({ok:true,invoices:[...invoices.values()]});
+  }catch(e){console.error('Doctor invoice progress:',e);
+    return res.status(500).json({ok:false,error:'Unable to load invoice progress'});}
 });
 app.get('/api/doctor-portal/reports',doctorAuth,async(req,res)=>{
   try{
@@ -3113,6 +3259,20 @@ app.patch('/api/doctor-portal/accounts/:id/active',requireAuth,allowRoles('Main 
     await writeAudit(pool,req,{action:'UPDATE',module:'Doctor Portal',entityType:'doctor_account',entityId:id,description:`Doctor account active=${req.body.active}`});res.json({ok:true,account:r.rows[0]});
   }catch(e){res.status(500).json({ok:false,error:'Unable to update doctor account'});}
 });
+
+// Doctor Portal: admin-only password reset. Existing JWTs are revoked because doctorAuth checks password hash.
+app.patch('/api/doctor-portal/accounts/:id/password',requireAuth,allowRoles('Main Lab Admin'),async(req,res)=>{
+  const id=positiveInteger(req.params.id),password=String(req.body?.password||'');
+  if(!id||password.length<12||password.length>256)return res.status(400).json({ok:false,error:'Valid account and password (12-256 characters) required'});
+  try{
+    const hash=await bcrypt.hash(password,12);
+    const r=await pool.query('UPDATE doctor_portal_accounts SET password_hash=$2,updated_at=NOW() WHERE id=$1 RETURNING id,doctor_id,username',[id,hash]);
+    if(!r.rowCount)return res.status(404).json({ok:false,error:'Doctor portal account not found'});
+    await writeAudit(pool,req,{action:'PASSWORD_RESET',module:'Doctor Portal',entityType:'doctor_account',entityId:id,description:'Doctor portal password reset by admin'});
+    return res.json({ok:true});
+  }catch(e){console.error('Doctor portal password reset failed:',e.code||e.message);return res.status(500).json({ok:false,error:'Unable to reset doctor password'});}
+});
+
 // Explicit doctor assignment; free-text ref_by remains unchanged.
 app.patch('/api/doctor-portal/patients/:id/doctor',requireAuth,allowRoles('Main Lab Admin'),async(req,res)=>{
   const id=positiveInteger(req.params.id),doctorId=req.body?.doctorId===null?null:positiveInteger(req.body?.doctorId);
@@ -3151,11 +3311,132 @@ app.get('/api/doctor-report-link/:token',async(req,res)=>{
     res.set('Cache-Control','no-store');res.set('Referrer-Policy','no-referrer');res.json({ok:true,report});
   }catch(e){console.error('Report link:',e);res.status(500).json({ok:false,error:'Unable to load report'});}
 });
+// ===== STEP 36: PATIENT QR REPORT LINKS (separate from Doctor Portal) =====
+// Bearer links: anyone possessing the QR can view the selected approved results.
+// Keep the token private. Store only its SHA-256 hash. No invoice number as auth.
+const qrReportAttempts=new Map();
+function qrReportThrottle(req,res,next){
+  const now=Date.now(),key=req.ip||req.socket?.remoteAddress||'unknown';
+  if(qrReportAttempts.size>2000){for(const [k,v] of qrReportAttempts)if(now-v.start>60000)qrReportAttempts.delete(k);}
+  let v=qrReportAttempts.get(key);
+  if(!v||now-v.start>60000){v={start:now,count:0};qrReportAttempts.set(key,v);}
+  if(++v.count>60)return res.status(429).json({ok:false,error:'Please try again later'});
+  next();
+}
+const qrApprovedSql=`EXISTS(SELECT 1 FROM test_results tr WHERE tr.invoice_test_id=it.id)
+  AND NOT EXISTS(SELECT 1 FROM test_results tr WHERE tr.invoice_test_id=it.id
+    AND (tr.status<>'approved' OR tr.approved_at IS NULL))`;
+async function qrEligibleTests(db,invoiceId,ids){
+  return db.query(`SELECT it.id,t.name,t.department FROM invoice_tests it
+    JOIN tests t ON t.id=it.test_id
+    WHERE it.invoice_id=$1 AND it.id=ANY($2::bigint[]) AND ${qrApprovedSql}
+    ORDER BY it.id`,[invoiceId,ids]);
+}
+app.post('/api/report-qr-links',requireAuth,requirePermission('report.view'),async(req,res)=>{
+  const invoiceNo=String(req.body?.invoiceNo||'').trim();
+  const ids=req.body?.invoiceTestIds;
+  if(!invoiceNo||invoiceNo.length>100||!Array.isArray(ids)||ids.length<1||ids.length>100)
+    return res.status(400).json({ok:false,error:'Invoice and selected test IDs required'});
+  const clean=ids.map(positiveInteger);
+  if(clean.some(x=>!x)||new Set(clean).size!==clean.length)
+    return res.status(400).json({ok:false,error:'Invalid or duplicate test IDs'});
+  try{
+    const invoice=await pool.query(`SELECT i.id,p.center_id FROM invoices i
+      JOIN patients p ON p.id=i.patient_id WHERE i.invoice_no=$1 LIMIT 1`,[invoiceNo]);
+    if(!invoice.rowCount)return res.status(404).json({ok:false,error:'Invoice unavailable'});
+    const inv=invoice.rows[0];
+    if(req.user.role!=='Main Lab Admin'&&String(req.user.centerId||'')!==String(inv.center_id||''))
+      return res.status(403).json({ok:false,error:'Access denied'});
+    const eligible=await qrEligibleTests(pool,inv.id,clean);
+    if(eligible.rowCount!==clean.length)
+      return res.status(409).json({ok:false,error:'Every selected test must have approved results'});
+    const {randomBytes,createHash}=await import('node:crypto');
+    const token=randomBytes(32).toString('hex');
+    const hash=createHash('sha256').update(token).digest('hex');
+    const saved=await pool.query(`INSERT INTO report_qr_links
+      (invoice_id,token_hash,selected_invoice_test_ids,created_by)
+      VALUES($1,$2,$3::jsonb,$4) RETURNING id,created_at`,
+      [inv.id,hash,JSON.stringify(clean),req.user.userId]);
+    await writeAudit(pool,req,{action:'CREATE',module:'Report QR',entityType:'report_qr_link',
+      entityId:saved.rows[0].id,description:'Patient report QR link created'});
+    res.set('Cache-Control','no-store');
+    res.status(201).json({ok:true,id:saved.rows[0].id,token,
+      path:'/r/'+token,createdAt:saved.rows[0].created_at,
+      warning:'Anyone with this link can view selected approved report results. Keep it private.'});
+  }catch(e){console.error('Create patient QR:',e);res.status(500).json({ok:false,error:'Unable to create report QR'});}
+});
+app.patch('/api/report-qr-links/:id/revoke',requireAuth,allowRoles('Main Lab Admin'),async(req,res)=>{
+  const id=positiveInteger(req.params.id);
+  if(!id)return res.status(400).json({ok:false,error:'Invalid link ID'});
+  try{
+    const r=await pool.query(`UPDATE report_qr_links SET revoked_at=COALESCE(revoked_at,NOW())
+      WHERE id=$1 RETURNING id,revoked_at`,[id]);
+    if(!r.rowCount)return res.status(404).json({ok:false,error:'Link unavailable'});
+    await writeAudit(pool,req,{action:'REVOKE',module:'Report QR',entityType:'report_qr_link',entityId:id,
+      description:'Patient report QR revoked'});
+    res.json({ok:true,link:r.rows[0]});
+  }catch(e){console.error('Revoke patient QR:',e);res.status(500).json({ok:false,error:'Unable to revoke QR'});}
+});
+app.get('/api/report-qr/:token',qrReportThrottle,async(req,res)=>{
+  res.set('Cache-Control','no-store');res.set('Referrer-Policy','no-referrer');
+  const token=String(req.params.token||'');
+  if(!/^[a-f0-9]{64}$/.test(token))return res.status(404).json({ok:false,error:'Report unavailable'});
+  try{
+    const {createHash}=await import('node:crypto');
+    const hash=createHash('sha256').update(token).digest('hex');
+    const linkResult=await pool.query(`SELECT id,invoice_id,selected_invoice_test_ids
+      FROM report_qr_links WHERE token_hash=$1 AND revoked_at IS NULL LIMIT 1`,[hash]);
+    if(!linkResult.rowCount)return res.status(404).json({ok:false,error:'Report unavailable'});
+    const link=linkResult.rows[0];
+    const ids=link.selected_invoice_test_ids;
+    if(!Array.isArray(ids)||!ids.length||ids.length>100||ids.some(x=>!positiveInteger(x))||new Set(ids.map(String)).size!==ids.length)
+      return res.status(404).json({ok:false,error:'Report unavailable'});
+    const eligible=await qrEligibleTests(pool,link.invoice_id,ids);
+    // Re-check live approval on every view; never leak saved/pending values.
+    if(eligible.rowCount!==ids.length)return res.status(404).json({ok:false,error:'Report unavailable'});
+    const header=await pool.query(`SELECT i.invoice_no,i.created_at AS registration_date,
+      p.patient_name,p.age,p.gender,p.mr_number
+      FROM invoices i JOIN patients p ON p.id=i.patient_id WHERE i.id=$1`,[link.invoice_id]);
+    if(!header.rowCount)return res.status(404).json({ok:false,error:'Report unavailable'});
+    const rows=await pool.query(`SELECT tr.invoice_test_id,tp.parameter_name,tp.unit,
+      tp.ref_male,tp.ref_female,tp.ref_children,tr.result_value,tr.approved_at
+      FROM test_results tr JOIN test_parameters tp ON tp.id=tr.parameter_id
+      WHERE tr.invoice_test_id=ANY($1::bigint[]) AND tr.status='approved' AND tr.approved_at IS NOT NULL
+      ORDER BY tr.invoice_test_id,tp.sort_order,tp.id`,[ids]);
+    const reports=eligible.rows.map(t=>({...t,results:rows.rows.filter(r=>String(r.invoice_test_id)===String(t.id))}));
+    await pool.query(`UPDATE report_qr_links SET access_count=access_count+1,last_accessed_at=NOW()
+      WHERE id=$1 AND revoked_at IS NULL`,[link.id]);
+    res.json({ok:true,patient:header.rows[0],tests:reports});
+  }catch(e){console.error('Patient QR view:',e);res.status(500).json({ok:false,error:'Unable to load report'});}
+});
+// Public patient report viewer. Token is read only from the URL fragment, so
+// it is not sent in the initial HTML request, server logs or Referer headers.
+app.get('/r/:token',(_req,res)=>{
+  res.set({'Cache-Control':'no-store','Referrer-Policy':'no-referrer',
+    'X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"});
+  res.type('html').send(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>RAYYAN LAB | Secure Report</title><style>
+  *{box-sizing:border-box}body{margin:0;background:#f1f6fa;font-family:Arial,sans-serif;color:#17344b}.wrap{max-width:850px;margin:24px auto;padding:16px}.paper{background:#fff;padding:28px;border-radius:12px;box-shadow:0 3px 16px #183f621c}header{border-bottom:3px solid #176b9e;padding-bottom:15px;margin-bottom:20px}h1{margin:0;color:#145f91;font-size:28px}header small{color:#627482}.notice{background:#edf7fd;padding:12px;border-radius:6px;margin:14px 0}.meta{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:20px}.meta div{padding:8px;background:#f7fafc}.test{margin-top:22px;break-inside:avoid}h2{font-size:17px;color:#145f91}table{width:100%;border-collapse:collapse}th,td{padding:9px;border-bottom:1px solid #dce6ee;text-align:left;font-size:13px}th{background:#edf4f9}.actions{margin:14px 0;text-align:right}button{background:#176b9e;color:#fff;border:0;border-radius:6px;padding:10px 16px;cursor:pointer}@media(max-width:550px){.wrap{margin:0;padding:8px}.paper{padding:16px}.meta{grid-template-columns:1fr}th,td{padding:6px;font-size:12px}}@media print{body{background:#fff}.wrap{margin:0;max-width:none;padding:0}.paper{box-shadow:none}.actions{display:none}}
+  </style></head><body><div class="wrap"><div class="actions"><button id="print" hidden>Print / Save PDF</button></div><div class="paper"><header><h1>RAYYAN LAB</h1><small>Secure Online Laboratory Report</small></header><div id="message" class="notice">Verifying approved report…</div><div id="report" hidden><div id="patient" class="meta"></div><div id="tests"></div><p class="notice">Electronically verified results. Please consult your healthcare professional for interpretation.</p></div></div></div><script>
+  (async()=>{const msg=document.getElementById('message'),report=document.getElementById('report'),patient=document.getElementById('patient'),tests=document.getElementById('tests');
+  const add=(parent,tag,value)=>{const el=document.createElement(tag);el.textContent=value==null?'—':String(value);parent.appendChild(el);return el};
+  const pair=(label,value)=>{const div=document.createElement('div');add(div,'strong',label+': ');add(div,'span',value);patient.appendChild(div)};
+  const token=location.pathname.split('/').pop();if(!/^[a-f0-9]{64}$/.test(token)){msg.textContent='Report link is invalid.';return}
+  try{const response=await fetch('/api/report-qr/'+encodeURIComponent(token),{cache:'no-store',credentials:'omit'});if(!response.ok)throw Error('Report unavailable or not approved');const data=await response.json();if(!data.ok||!Array.isArray(data.tests))throw Error('Report unavailable');
+  pair('Patient',data.patient?.patient_name);pair('Age',data.patient?.age);pair('Gender',data.patient?.gender);pair('Invoice',data.patient?.invoice_no);pair('MR Number',data.patient?.mr_number);
+  for(const test of data.tests){const section=add(tests,'section','');section.className='test';add(section,'h2',test.name);const table=document.createElement('table'),thead=document.createElement('thead'),head=document.createElement('tr');for(const h of ['Test','Result','Unit','Reference'])add(head,'th',h);thead.appendChild(head);table.appendChild(thead);const tbody=document.createElement('tbody');for(const item of test.results||[]){const tr=document.createElement('tr');for(const v of [item.parameter_name,item.result_value,item.unit,item.ref_male||item.ref_female||item.ref_children||'—'])add(tr,'td',v);tbody.appendChild(tr)}table.appendChild(tbody);section.appendChild(table)}
+  msg.textContent='Verified approved laboratory results';report.hidden=false;const btn=document.getElementById('print');btn.hidden=false;btn.addEventListener('click',()=>window.print());
+  }catch(e){msg.textContent='This report is unavailable, unapproved, or the QR link has been revoked.'}
+  })();
+  </script></body></html>`);
+});
+
+// ===== END STEP 36 BACKEND =====
+
 // ===== END DOCTOR PORTAL STAGE 2 =====
 
 
-app.use(express.static(__dirname));
-app.get('*', (req, res) => res.sendFile(path.join(__dirname, 'index.html')));
+app.use(express.static(path.join(__dirname,'../frontend')));
+app.get('*',(_req,res)=>res.sendFile(path.join(__dirname,'../frontend/index.html')));
 Promise.all([ensurePoint8AccountingSchema(),ensurePoint9StockSchema(),ensurePoint10QcSchema()]).then(()=>app.listen(process.env.PORT||3000,()=>console.log(`RAYYAN LAB LIMS API listening on ${process.env.PORT||3000}`))).catch(e=>{console.error('Database schema init failed:',e);process.exit(1)});
 
 
