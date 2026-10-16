@@ -3435,8 +3435,17 @@ app.get('/r/:token',(_req,res)=>{
 // ===== END DOCTOR PORTAL STAGE 2 =====
 
 
-app.use(express.static(path.join(__dirname,'../frontend')));
-app.get('*',(_req,res)=>res.sendFile(path.join(__dirname,'../frontend/index.html')));
+// Render repository uses a flat root; local development may use ../frontend.
+const fs = await import('node:fs');
+const frontendDir = [__dirname, path.join(__dirname, '../frontend')]
+  .find(dir => fs.existsSync(path.join(dir, 'index.html')));
+if (frontendDir) {
+  app.use(express.static(frontendDir));
+  app.get('*', (_req, res) => res.sendFile(path.join(frontendDir, 'index.html')));
+} else {
+  console.warn('Frontend index.html not found beside server.js or in ../frontend');
+}
+
 Promise.all([ensurePoint8AccountingSchema(),ensurePoint9StockSchema(),ensurePoint10QcSchema()]).then(()=>app.listen(process.env.PORT||3000,()=>console.log(`RAYYAN LAB LIMS API listening on ${process.env.PORT||3000}`))).catch(e=>{console.error('Database schema init failed:',e);process.exit(1)});
 
 
