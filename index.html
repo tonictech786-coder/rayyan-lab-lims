@@ -2359,14 +2359,17 @@ async function previewReport(){
  if(!activeRecord||!activeRecord.tests.length)return;
  document.getElementById("reportPreviewCard").style.display="block";
  const saved=readResults();
- pvName.textContent=activeRecord.name;pvMr.textContent=activeRecord.mr;pvAgeSex.textContent=activeRecord.ageSex;pvDoctor.textContent=activeRecord.doctor;
+ // Do not rely on browser-created globals for element IDs (unreliable in modules/strict contexts).
+ [['pvName',activeRecord.name],['pvMr',activeRecord.mr],['pvAgeSex',activeRecord.ageSex],['pvDoctor',activeRecord.doctor]].forEach(([id,value])=>{const el=document.getElementById(id);if(el)el.textContent=value??'—';});
  renderPrintSelection();
  const tests=selectedPrintTests();
  if(!tests.length){document.getElementById("reportPreview").innerHTML=`<div class="notice">Please select at least one test to preview/print.</div>`;return;}
 
  await preloadReportParameters(tests);
  buildPackedReportPages(tests);
-
+ if(typeof window.rayyanPrepareSecureReportQR==='function'){
+   if(!await window.rayyanPrepareSecureReportQR(tests))return;
+ }
  document.getElementById("reportPreviewCard").scrollIntoView({behavior:"smooth"});
 }
 function renderCommandTests(){
@@ -12803,6 +12806,17 @@ function printProReport(key){const d=proReportData[key];if(!d)return alert('Plea
 </style>
 <!-- END POINT12 V165 -->
 
+
+<!-- RAYYAN STEP 36M: scoped Chrome print letterhead visibility; no geometry changes -->
+<style id="rayyan-step36m-print-letterhead">
+@media print {
+ #reportPreview:not(.print-header-off):not(.v72-header-off) .report-page .letterhead-header,
+ #reportPreview:not(.print-header-off):not(.v72-header-off) .report-page .letterhead-header img {
+   display:block!important; visibility:visible!important; opacity:1!important;
+ }
+}
+</style>
+
 <!-- STEP 36L: Secure public report QR, additive to locked printing -->
 <style id="rayyan-step36l-style">
 #rayyanQr36Actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:9px 0;padding:10px;background:#f2f8fc;border:1px solid #cbdfea;border-radius:8px}
@@ -12812,78 +12826,115 @@ function printProReport(key){const d=proReportData[key];if(!d)return alert('Plea
 <script id="rayyan-step36l-script">
 (function(){
  'use strict';
- let current=null;
+ let current=null, inFlight=null;
  const $=id=>document.getElementById(id);
- function selected(){
-   if(!((typeof activeRecord!=='undefined')?activeRecord:null))return [];
-   const checks=[...document.querySelectorAll('.print-test')];
-   if(!checks.length)return [];
-   return checks.filter(x=>x.checked).map(x=>activeRecord.tests[Number(x.dataset.index)]).filter(Boolean);
- }
- function signature(){return selected().map(t=>String(t.id||t.name)).join('|')}
- function invalidate(){current=null;document.querySelectorAll('#rayyanQr36Actions a').forEach(x=>x.remove());const m=$('rayyanQr36Message');if(m)m.textContent='Select approved tests, then generate a private report QR.'}
+ const rec=()=>typeof activeRecord!=='undefined'?activeRecord:null;
+ const reportTests=()=>typeof selectedPrintTests==='function'?selectedPrintTests():[];
+ const key=tests=>tests.map(t=>String(t.id||t.name)).join('|');
+ function message(text){const el=$('rayyanQr36Message');if(el)el.textContent=text;}
  function paint(){
-   const root=$('reportPreview');
-   if(!root)return;
-   const invoice=String(((typeof activeRecord!=='undefined')?activeRecord:null)?.invoiceNo||'');
-   const valid=current&&current.invoice===invoice&&current.signature===signature();
-   // Only touch report patient QR, never invoice QR or A4 page geometry.
+   const root=$('reportPreview');if(!root)return;
+   const valid=current&&current.invoice===String(rec()?.invoiceNo||'')&&current.signature===key(reportTests());
    root.querySelectorAll('.patient-qr img').forEach(img=>{
      if(valid&&typeof window.rayyanDynamicQR==='function'){
-       img.src=window.rayyanDynamicQR(current.url);
-       img.alt='Secure approved report QR';
-     }else{
-       img.removeAttribute('src');img.alt='Secure QR not issued';
+       const src=window.rayyanDynamicQR(current.url);
+       if(src){img.src=src;img.alt='Secure approved report QR';return;}
      }
+     img.removeAttribute('src');img.alt='Secure QR not issued';
    });
  }
- async function create(){
-   const rec=((typeof activeRecord!=='undefined')?activeRecord:null);
-   if(!rec?.invoiceNo){alert('Open a saved invoice in Results Center first.');return}
-   if(typeof apiOnline!=='undefined'&&!apiOnline){alert('Online database required for secure QR.');return}
-   const tests=selected();
-   if(!tests.length){alert('Select at least one test for the report.');return}
-   const btn=$('rayyanQr36Create'),msg=$('rayyanQr36Message');
-   btn.disabled=true;msg.textContent='Checking database approvals…';
-   try{
-     const data=await apiRequest('/api/results?'+new URLSearchParams({invoice_no:rec.invoiceNo}));
+ function link(){
+   const box=$('rayyanQr36Actions');if(!box)return;
+   box.querySelectorAll('a').forEach(a=>a.remove());
+   if(!current)return;
+   const a=document.createElement('a');a.href=current.url;a.target='_blank';a.rel='noopener noreferrer';a.textContent='Open secure report';a.style.fontWeight='bold';box.appendChild(a);
+ }
+ async function issue(tests){
+   const r=rec();if(!r?.invoiceNo)throw Error('Open a saved invoice in Results Center first.');
+   if(!tests.length)throw Error('Select at least one approved test.');
+   if(typeof apiOnline!=='undefined'&&!apiOnline){
+     // Recheck a stale offline indicator rather than rejecting a working backend.
+     if(typeof checkApi==='function')await checkApi();
+     if(typeof apiOnline!=='undefined'&&!apiOnline)throw Error('Online database required for secure QR.');
+   }
+   const invoice=String(r.invoiceNo),signature=key(tests);
+   if(current&&current.invoice===invoice&&current.signature===signature){paint();return current;}
+   if(inFlight&&inFlight.invoice===invoice&&inFlight.signature===signature)return inFlight.promise;
+   const promise=(async()=>{
+     message('Issuing secure QR for approved tests…');
+     const data=await apiRequest('/api/results?'+new URLSearchParams({invoice_no:invoice}));
      const rows=Array.isArray(data)?data:(data.results||[]);
      const ids=[];
      for(const t of tests){
-       const matches=rows.filter(r=>String(r.test_id)===String(t.id));
-       const distinct=[...new Set(matches.map(r=>String(r.invoice_test_id)))];
-       if(distinct.length!==1||!matches.length||matches.some(r=>String(r.status).toLowerCase()!=='approved'||!r.approved_at))
+       const matches=rows.filter(row=>String(row.test_id)===String(t.id));
+       const distinct=[...new Set(matches.map(row=>String(row.invoice_test_id)))];
+       if(!matches.length||distinct.length!==1||matches.some(row=>String(row.status).toLowerCase()!=='approved'||!row.approved_at))
          throw Error('Selected test not fully approved in database: '+t.name);
        ids.push(distinct[0]);
      }
-     if(new Set(ids).size!==ids.length)throw Error('Duplicate invoice test mapping. Cannot safely issue QR.');
-     const created=await apiRequest('/api/report-qr-links',{method:'POST',body:JSON.stringify({invoiceNo:rec.invoiceNo,invoiceTestIds:ids})});
-     if(!created.ok||!/^\/r\/[a-f0-9]{64}$/.test(created.path||''))throw Error('Unexpected secure QR response');
+     if(new Set(ids).size!==ids.length)throw Error('Duplicate invoice test mapping.');
+     const created=await apiRequest('/api/report-qr-links',{method:'POST',body:JSON.stringify({invoiceNo:invoice,invoiceTestIds:ids})});
+     if(!created.ok||!/^\/r\/[a-f0-9]{64}$/.test(created.path||''))throw Error('Unexpected secure QR response.');
      const base=window.RAYYAN_PUBLIC_REPORT_ORIGIN||location.origin;
-     if(!/^https:\/\//.test(base)&&!/^http:\/\/localhost(?::\d+)?$/.test(base))throw Error('HTTPS is required for public QR links');
+     if(!/^https:\/\//.test(base)&&!/^http:\/\/localhost(?::\d+)?$/.test(base))throw Error('HTTPS required for secure report QR.');
      const url=new URL(created.path,base).href;
-     current={invoice:rec.invoiceNo,signature:signature(),url};
-     msg.textContent='Private report QR ready. Preview the selected report to print its QR.';
-     document.querySelectorAll('#rayyanQr36Actions a').forEach(x=>x.remove());
-     const a=document.createElement('a');a.href=url;a.target='_blank';a.rel='noopener noreferrer';a.textContent='Open secure report';a.style.fontWeight='bold';$('rayyanQr36Actions').appendChild(a);
+     // Do not attach an older asynchronous response to a different patient/selection.
+     if(String(rec()?.invoiceNo||'')!==invoice||key(reportTests())!==signature)throw Error('Patient or test selection changed; please retry.');
+     current={invoice,signature,url};link();paint();message('Secure QR ready automatically.');
+     return current;
+   })();
+   inFlight={invoice,signature,promise};
+   try{return await promise}finally{if(inFlight?.promise===promise)inFlight=null;}
+ }
+ async function prepare(tests){
+   try{
+     await issue(tests);
+     // SVG data URL is synchronous; decode image before opening Chrome print.
      paint();
-   }catch(e){current=null;msg.textContent='QR not issued: '+(e.message||'Unknown error');paint()}
-   finally{btn.disabled=false}
+     const imgs=[...($('reportPreview')?.querySelectorAll('.patient-qr img')||[])];
+     await Promise.all(imgs.filter(img=>img.src).map(img=>img.decode?.().catch(()=>{})||Promise.resolve()));
+     return true;
+   }catch(e){current=null;link();paint();message('QR not issued: '+(e.message||'Unknown error'));
+     alert('Secure report QR could not be issued. Report printing stopped.\n'+(e.message||'Unknown error'));return false;}
  }
  function ensure(){
    const anchor=$('printSelection');if(!anchor||$('rayyanQr36Actions'))return;
    const box=document.createElement('div');box.id='rayyanQr36Actions';
-   const btn=document.createElement('button');btn.type='button';btn.id='rayyanQr36Create';btn.className='btn primary';btn.textContent='Generate Secure Report QR';btn.addEventListener('click',create);
-   const msg=document.createElement('small');msg.id='rayyanQr36Message';msg.textContent='Select approved tests, then generate a private report QR.';
+   const btn=document.createElement('button');btn.type='button';btn.id='rayyanQr36Create';btn.className='btn primary';btn.textContent='Retry Secure QR';
+   btn.addEventListener('click',async()=>{btn.disabled=true;try{await prepare(reportTests())}finally{btn.disabled=false}});
+   const msg=document.createElement('small');msg.id='rayyanQr36Message';msg.textContent='Secure QR will be generated automatically for approved reports.';
    box.append(btn,msg);anchor.insertAdjacentElement('afterend',box);
-   anchor.addEventListener('change',invalidate);
+   anchor.addEventListener('change',()=>{current=null;link();message('QR will update for the new test selection.');paint()});
  }
- const previous=window.buildPackedReportPages;
- if(typeof previous==='function'){
-   window.buildPackedReportPages=function(...args){const result=previous.apply(this,args);paint();return result};
- }
+ window.rayyanPrepareSecureReportQR=prepare;
+ const oldBuild=window.buildPackedReportPages;
+ if(typeof oldBuild==='function')window.buildPackedReportPages=function(...args){const result=oldBuild.apply(this,args);paint();return result};
  const oldRender=window.renderPrintSelection;
- if(typeof oldRender==='function')window.renderPrintSelection=function(...args){const r=oldRender.apply(this,args);ensure();invalidate();return r};
+ if(typeof oldRender==='function')window.renderPrintSelection=function(...args){const result=oldRender.apply(this,args);ensure();current=null;link();return result};
+ // Existing locked pagination/print routines remain authoritative; issue QR BEFORE entering them.
+ const oldPreview=window.commandPreviewPrint;
+ if(typeof oldPreview==='function')window.commandPreviewPrint=async function(...args){
+   const tests=typeof commandSelectedTests==='function'?commandSelectedTests():[];
+   if(!tests.length||typeof rayyanSelectedTestsApproved==='function'&&!rayyanSelectedTestsApproved(tests))return;
+   if(typeof syncPrintFromCommand==='function')syncPrintFromCommand();
+   if(!await prepare(tests))return;
+   const result=await oldPreview.apply(this,args);paint();return result;
+ };
+ const oldPrint=window.commandPrint;
+ if(typeof oldPrint==='function')window.commandPrint=async function(...args){
+   const tests=typeof commandSelectedTests==='function'?commandSelectedTests():[];
+   if(!tests.length||typeof rayyanSelectedTestsApproved==='function'&&!rayyanSelectedTestsApproved(tests))return;
+   if(typeof syncPrintFromCommand==='function')syncPrintFromCommand();
+   if(!await prepare(tests))return;
+   return oldPrint.apply(this,args);
+ };
+ const oldSelected=window.printSelectedReports;
+ if(typeof oldSelected==='function')window.printSelectedReports=async function(...args){
+   const tests=reportTests();
+   if(!tests.length||typeof rayyanSelectedTestsApproved==='function'&&!rayyanSelectedTestsApproved(tests))return;
+   if(!await prepare(tests))return;
+   return oldSelected.apply(this,args);
+ };
  document.addEventListener('DOMContentLoaded',ensure);
 })();
 </script>
