@@ -12858,6 +12858,11 @@ function printProReport(key){const d=proReportData[key];if(!d)return alert('Plea
      if(typeof apiOnline!=='undefined'&&!apiOnline)throw Error('Online database required for secure QR.');
    }
    const invoice=String(r.invoiceNo),signature=key(tests);
+   // Capture each selection control independently. The print command and report
+   // preview may use separate checkbox lists, so do not compare one against
+   // the other after the asynchronous QR request.
+   const commandSnapshot=typeof commandSelectedTests==='function'?key(commandSelectedTests()):null;
+   const previewSnapshot=key(reportTests());
    if(current&&current.invoice===invoice&&current.signature===signature){paint();return current;}
    if(inFlight&&inFlight.invoice===invoice&&inFlight.signature===signature)return inFlight.promise;
    const promise=(async()=>{
@@ -12879,7 +12884,10 @@ function printProReport(key){const d=proReportData[key];if(!d)return alert('Plea
      if(!/^https:\/\//.test(base)&&!/^http:\/\/localhost(?::\d+)?$/.test(base))throw Error('HTTPS required for secure report QR.');
      const url=new URL(created.path,base).href;
      // Do not attach an older asynchronous response to a different patient/selection.
-     if(String(rec()?.invoiceNo||'')!==invoice||key(reportTests())!==signature)throw Error('Patient or test selection changed; please retry.');
+     if(String(rec()?.invoiceNo||'')!==invoice ||
+        (commandSnapshot!==null && key(commandSelectedTests())!==commandSnapshot) ||
+        key(reportTests())!==previewSnapshot)
+       throw Error('Patient or test selection changed; please retry.');
      current={invoice,signature,url};link();paint();message('Secure QR ready automatically.');
      return current;
    })();
