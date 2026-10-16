@@ -12834,7 +12834,7 @@ function printProReport(key){const d=proReportData[key];if(!d)return alert('Plea
  function message(text){const el=$('rayyanQr36Message');if(el)el.textContent=text;}
  function paint(){
    const root=$('reportPreview');if(!root)return;
-   const valid=current&&current.invoice===String(rec()?.invoiceNo||'')&&current.signature===key(reportTests());
+   const valid=current&&current.invoice===String(rec()?.invoiceNo||'')&&(current.signature===key(reportTests())||(typeof commandSelectedTests==='function'&&current.signature===key(commandSelectedTests())));
    root.querySelectorAll('.patient-qr img').forEach(img=>{
      if(valid&&typeof window.rayyanDynamicQR==='function'){
        const src=window.rayyanDynamicQR(current.url);
@@ -12918,7 +12918,7 @@ function printProReport(key){const d=proReportData[key];if(!d)return alert('Plea
  const oldBuild=window.buildPackedReportPages;
  if(typeof oldBuild==='function')window.buildPackedReportPages=function(...args){const result=oldBuild.apply(this,args);paint();return result};
  const oldRender=window.renderPrintSelection;
- if(typeof oldRender==='function')window.renderPrintSelection=function(...args){const result=oldRender.apply(this,args);ensure();current=null;link();return result};
+ if(typeof oldRender==='function')window.renderPrintSelection=function(...args){const result=oldRender.apply(this,args);ensure();if(current&&(current.invoice!==String(rec()?.invoiceNo||'')||current.signature!==key(reportTests()))){current=null;link();}paint();return result};
  // Existing locked pagination/print routines remain authoritative; issue QR BEFORE entering them.
  const oldPreview=window.commandPreviewPrint;
  if(typeof oldPreview==='function')window.commandPreviewPrint=async function(...args){
@@ -12934,15 +12934,46 @@ function printProReport(key){const d=proReportData[key];if(!d)return alert('Plea
    if(!tests.length||typeof rayyanSelectedTestsApproved==='function'&&!rayyanSelectedTestsApproved(tests))return;
    if(typeof syncPrintFromCommand==='function')syncPrintFromCommand();
    if(!await prepare(tests))return;
-   return oldPrint.apply(this,args);
+   const result=await oldPrint.apply(this,args);paint();return result;
  };
  const oldSelected=window.printSelectedReports;
  if(typeof oldSelected==='function')window.printSelectedReports=async function(...args){
    const tests=reportTests();
    if(!tests.length||typeof rayyanSelectedTestsApproved==='function'&&!rayyanSelectedTestsApproved(tests))return;
    if(!await prepare(tests))return;
-   return oldSelected.apply(this,args);
+   const result=await oldSelected.apply(this,args);paint();return result;
  };
+ // Chrome snapshots the DOM at print time. Keep the issued QR on rebuilt pages.
+ window.addEventListener('beforeprint',()=>{paint();});
  document.addEventListener('DOMContentLoaded',ensure);
+})();
+</script>
+
+<!-- STEP 36N: ensure official header image is decoded before Chrome print -->
+<script id="rayyan-step36n-header-image-ready">
+(function(){
+ 'use strict';
+ const headerUrl='/rayyan_lab_letterhead_header.png';
+ async function preloadHeader(){
+   const enabled=document.getElementById('cmdHeader')?.checked!==false;
+   if(!enabled)return;
+   const img=new Image();img.src=headerUrl;
+   try{if(typeof img.decode==='function')await img.decode();else if(!img.complete)await new Promise(resolve=>{img.onload=resolve;img.onerror=resolve;});}
+   catch(e){console.warn('RAYYAN LAB letterhead failed to load:',e);}
+ }
+ const prior=window.commandPrint;
+ if(typeof prior==='function')window.commandPrint=async function(...args){await preloadHeader();return prior.apply(this,args);};
+ window.addEventListener('beforeprint',()=>{
+   const paper=document.getElementById('reportPreview');
+   if(!paper)return;
+   const show=document.getElementById('cmdHeader')?.checked!==false;
+   paper.querySelectorAll('.letterhead-header img').forEach(img=>{
+     if(img.getAttribute('src')!==headerUrl)img.setAttribute('src',headerUrl);
+     if(show){img.style.setProperty('display','block','important');img.style.setProperty('visibility','visible','important');img.style.setProperty('opacity','1','important');}
+   });
+   if(show)paper.querySelectorAll('.letterhead-header').forEach(el=>{
+     el.style.setProperty('display','block','important');el.style.setProperty('visibility','visible','important');el.style.setProperty('opacity','1','important');
+   });
+ });
 })();
 </script>
