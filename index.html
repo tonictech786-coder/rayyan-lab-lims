@@ -888,66 +888,6 @@ main{width:100%!important;max-width:1500px;margin:0 auto;padding:22px!important}
 }
 </style>
 <!-- RAYYAN_V180_FOOTER_LFT_READABILITY_END -->
-
-<!-- RAYYAN_V181_CBC_COMPACT_GRAPH_READABLE_RESULTS -->
-<style id="rayyan-v181-cbc-compact-safe">
-/* Same rules apply to the hidden #reportPreview measurement host and live pages.
-   Never shrink the clinical result table or test names to fit a page. */
-#reportPreview .v179-cbc-graph {
-  column-gap:10px!important;row-gap:0!important;
-  margin-top:3px!important;padding:0 2px!important;
-}
-#reportPreview .v179-cbc-graph .full-result-graph-title-v41 {
-  font-size:12px!important;margin-bottom:2px!important;
-  padding:2px 5px!important;line-height:1.15!important;
-}
-#reportPreview .v179-cbc-graph .graph-row-v41 {
-  grid-template-rows:auto 9px!important;
-  gap:1px 5px!important;
-  padding:1px 3px 2px!important;
-  margin:0!important;
-  align-content:center!important;
-}
-#reportPreview .v179-cbc-graph .graph-test-v41 {
-  font-size:10.5px!important;line-height:1.08!important;
-  font-weight:700!important;
-}
-#reportPreview .v179-cbc-graph .graph-scale-v41 {
-  height:7px!important;min-height:7px!important;
-}
-#reportPreview .v179-cbc-graph .graph-value-v41 {
-  font-size:10px!important;font-weight:800!important;line-height:1.05!important;
-}
-#reportPreview .v179-cbc-graph .graph-status-v41 {
-  font-size:9px!important;line-height:1.05!important;
-}
-/* Keep results and test titles at the approved v180 readable size. */
-#reportPreview .report-page .report-section .report-table th,
-#reportPreview .report-page .report-section .report-table td {
-  font-size:11px!important;line-height:1.18!important;
-}
-</style>
-<!-- END RAYYAN_V181_CBC_COMPACT_GRAPH_READABLE_RESULTS -->
-
-<!-- RAYYAN_V185_CBC_HEADER_ALIGNMENT_START -->
-<style id="rayyan-v185-cbc-header-alignment">
-/* Only the first three columns' integrated title/header are adjusted.
-   Result header and all result cells retain their existing geometry. */
-#reportPreview .report-section.p7s2-integrated-profile .p7s2-profile-title-cell > .v160-assay-group{
-  margin:0 0 3px!important;
-  padding:2px 5px!important;
-  font-size:10px!important;
-  line-height:1.15!important;
-}
-#reportPreview .report-section.p7s2-integrated-profile .p7s2-profile-title-cell .p7s2-profile-title{
-  margin:0!important;
-  line-height:1.12!important;
-}
-#reportPreview .report-section.p7s2-integrated-profile .p7s2-column-head th{
-  vertical-align:middle!important;
-}
-</style>
-<!-- RAYYAN_V185_CBC_HEADER_ALIGNMENT_END -->
 </head>
 <body>
 <script>document.documentElement.classList.add("rayyan-auth-pending");</script>
@@ -2149,10 +2089,7 @@ function reportSectionHtml(t){
    <div class="integrated-result-meta"><span class="integrated-result-label">Time</span><span>${escapeHtml(timeText)}</span></div>
  </div>`;
 
- const rawDepartment=String(t.department||t.test_department||'').trim();
- const reportName=String(t.name||'');
- const department=rawDepartment || (/\bCBC\b|complete blood count/i.test(reportName)?'HEMATOLOGY':/liver function tests|renal function tests|lipid profile|^uric acid$/i.test(reportName)?'CHEMISTRY':'');
- let html=`<div class="report-section">${department?`<div class="v160-assay-group">${escapeHtml(department)}</div>`:''}<h3>${escapeHtml(t.name)}</h3>`;
+ let html=`<div class="report-section"><h3>${escapeHtml(t.name)}</h3>`;
  html+=`<div class="result-table-wrap"><table class="report-table integrated-result-table"><colgroup><col style="width:43%"><col style="width:10%"><col style="width:29%"><col style="width:18%"></colgroup><thead>`;
  html+=`<tr><th>TEST</th><th>UNIT</th><th>REFERENCE RANGE</th><th class="result-col integrated-result-column-head">${resultHeader}</th></tr></thead><tbody>`;
 
@@ -2224,58 +2161,200 @@ function selectedPrintTests(){
  return checks.filter(x=>x.checked).map(x=>activeRecord.tests[Number(x.dataset.index)]).filter(Boolean);
 }
 function buildPackedReportPages(tests){
- const paper=document.getElementById('reportPreview');
+ const paper=document.getElementById("reportPreview");
  if(!paper)return;
- // v192: Measure every complete section, including its final table row,
- // graph and note. A section may visually overflow even when its outer
- // border rectangle appears to fit. Never accept a partially visible test.
- const groups=[];
- const clearance=10;
- const render=(items)=>{
-   paper.innerHTML=`<div class="report-page"><div class="report-page-main">${reportHeaderHtml()}${items.map(reportSectionHtml).join('')}</div>${reportFooterHtml()}</div>`;
-   return paper.querySelector('.report-page');
- };
- const fits=(items)=>{
-   const page=render(items);
-   const main=page?.querySelector('.report-page-main');
-   const footer=page?.querySelector(':scope > .report-footer-block');
-   if(!main||!footer||page.getBoundingClientRect().width<100)return false;
-   const sections=[...main.querySelectorAll(':scope > .report-section')];
-   if(sections.length!==items.length)return false;
-   const footerTop=footer.getBoundingClientRect().top;
-   const mainTop=main.getBoundingClientRect().top;
-   if(!Number.isFinite(footerTop)||footerTop<=mainTop)return false;
-   for(const section of sections){
-     // The deepest visible elements detect overflow that a clipped section
-     // wrapper can otherwise conceal (e.g. last Creatinine/eGFR rows).
-     const targets=[section,...section.querySelectorAll('tbody tr, .graph-row-v41, .report-note, .report-test-interpretation, .v79-print-param-interpretation')];
-     for(const el of targets){
-       const rect=el.getBoundingClientRect();
-       if(!Number.isFinite(rect.bottom)||rect.bottom+clearance>footerTop)return false;
-     }
-     if(section.scrollHeight>section.clientHeight+2 &&
-        getComputedStyle(section).overflowY!=='visible')return false;
-     const tables=section.querySelectorAll('table.report-table');
-     for(const table of tables){
-       const wrap=table.closest('.result-table-wrap');
-       if(wrap && table.getBoundingClientRect().bottom>wrap.getBoundingClientRect().bottom+2)return false;
-     }
-   }
-   return true;
- };
- let current=[];
- for(const test of tests){
-   if(!current.length){current=[test];continue;}
-   if(fits([...current,test]))current.push(test);
-   else{groups.push(current);current=[test];}
- }
- if(current.length)groups.push(current);
- const oversized=groups.filter(g=>g.length===1&&!fits(g));
- if(oversized.length)console.warn('RAYYAN v192: Single test exceeds A4 result area:',oversized.map(g=>g[0]?.name));
- paper.innerHTML=groups.map(g=>`<div class="report-page"><div class="report-page-main">${reportHeaderHtml()}${g.map(reportSectionHtml).join('')}</div>${reportFooterHtml()}</div>`).join('');
- window.__RAYYAN_PAGINATION_VERSION='v192-complete-section-boundary';
-}
 
+ /*
+   POINT 7C STAGE 3
+   Measure page chrome once, measure every complete test section
+   independently, then pack section heights cumulatively.
+ */
+ /*
+   POINT7_V145_REAL_PREVIEW_MEASUREMENT_CONTEXT
+
+   The hidden measurement page must live under the same
+   #reportPreview CSS selector context as the real report.
+   Otherwise rules such as:
+     #reportPreview .report-page ...
+   are missing during measurement and section heights become
+   different from the final rendered report.
+ */
+ const measureHost=document.createElement("div");
+ measureHost.id="reportPreviewMeasureHost";
+
+ const measure=document.createElement("div");
+ measure.className="report-page";
+
+ /*
+   Disable the later @media screen rules only for this hidden
+   measurement page. We explicitly reproduce the A4 print geometry.
+ */
+ measure.style.cssText=
+   "position:absolute;left:-10000px;top:0;"+
+   "width:210mm;height:297mm;min-height:297mm;max-height:297mm;"+
+   "box-sizing:border-box;padding:0 9mm 6mm;"+
+   "display:block;overflow:visible;visibility:hidden;pointer-events:none;";
+
+ /*
+   POINT 7 FINAL PACKING FIX
+   Measurement must reproduce the real report-page-main hierarchy,
+   otherwise CSS targeting .report-page-main gives false heights.
+ */
+ measure.innerHTML=
+   `<div class="report-page-main" id="p7cMain">`+
+     `<div id="p7cChrome">`+
+       reportHeaderHtml()+
+     `</div>`+
+     `<div id="p7cSections"></div>`+
+   `</div>`+
+   reportFooterHtml();
+
+ /*
+   Give the hidden host the reportPreview selector context without
+   creating a duplicate #reportPreview id in the live document.
+ */
+ /*
+   POINT7_V146_TRUE_REPORTPREVIEW_CONTEXT
+
+   Final report geometry uses many selectors beginning with
+   #reportPreview. During hidden measurement, temporarily transfer
+   that selector identity from the visible paper to the hidden host.
+   This makes measurement use the SAME effective CSS as the final
+   rendered report without leaving duplicate IDs in the document.
+ */
+ measureHost.className="p7c-measure-host";
+ measureHost.style.cssText=
+   "position:absolute;left:-10000px;top:0;visibility:hidden;pointer-events:none;";
+
+ paper.id="reportPreviewLive";
+ measureHost.id="reportPreview";
+
+ document.body.appendChild(measureHost);
+ measureHost.appendChild(measure);
+
+ const main=measure.querySelector("#p7cMain");
+ const chrome=measure.querySelector("#p7cChrome");
+ const sections=measure.querySelector("#p7cSections");
+ const footer=measure.querySelector(".report-footer-block");
+
+ if(!chrome || !sections || !footer){
+   measureHost.remove();
+   paper.id="reportPreview";
+   console.error("POINT 7C Stage 3: measurement DOM unavailable.");
+   return;
+ }
+
+ /*
+   Actual A4 inner height after page padding.
+ */
+ const pageStyle=getComputedStyle(measure);
+ const innerHeight=
+   measure.getBoundingClientRect().height -
+   parseFloat(pageStyle.paddingTop||0) -
+   parseFloat(pageStyle.paddingBottom||0);
+
+ /*
+   Header + patient information are already together inside
+   reportHeaderHtml(). Footer is measured independently.
+ */
+ const chromeHeight=chrome.getBoundingClientRect().height;
+ const footerStyle=getComputedStyle(footer);
+ const footerHeight=
+   footer.getBoundingClientRect().height +
+   parseFloat(footerStyle.marginTop||0) +
+   parseFloat(footerStyle.marginBottom||0);
+
+ /*
+   Small safety reserve prevents fractional-pixel clipping.
+   Capacity is the real A4 main content area after header/footer.
+ */
+ const safety=6;
+ const sectionCapacity=Math.max(
+   0,
+   innerHeight-chromeHeight-footerHeight-safety
+ );
+
+ /*
+   Keep measurement main unconstrained while individual sections
+   are measured; packing itself decides the A4 grouping.
+ */
+ if(main){
+   main.style.height="auto";
+   main.style.minHeight="0";
+   main.style.overflow="visible";
+ }
+
+ /*
+   POINT7_V144_CUMULATIVE_AUTOFIT
+
+   Measure the COMPLETE candidate group exactly as it will appear
+   on one report page.
+
+   Rule:
+   - if current tests + next complete test fit -> same page
+   - otherwise -> next page
+   - never deliberately split a complete test/profile
+ */
+ function measureGroup(group){
+   sections.innerHTML=group.map(reportSectionHtml).join("");
+
+   let total=0;
+
+   [...sections.children].forEach(section=>{
+     const rect=section.getBoundingClientRect();
+     const cs=getComputedStyle(section);
+
+     total += rect.height +
+       parseFloat(cs.marginTop||0) +
+       parseFloat(cs.marginBottom||0);
+   });
+
+   return total;
+ }
+
+ const groups=[];
+ let current=[];
+
+ for(const t of tests){
+
+   if(!current.length){
+     current=[t];
+     continue;
+   }
+
+   const candidate=[...current,t];
+   const candidateHeight=measureGroup(candidate);
+
+   /*
+     Add the next test only when the entire candidate group
+     fits inside the real section capacity.
+   */
+   if(candidateHeight <= sectionCapacity){
+     current=candidate;
+   }else{
+     groups.push(current);
+     current=[t];
+   }
+ }
+
+ if(current.length)groups.push(current);
+
+ /*
+   Restore the live report identity immediately after measurement.
+ */
+ measureHost.remove();
+ paper.id="reportPreview";
+
+ paper.innerHTML=groups.map(g=>
+   `<div class="report-page">`+
+     `<div class="report-page-main">`+
+       reportHeaderHtml()+
+       g.map(reportSectionHtml).join("")+
+     `</div>`+
+     reportFooterHtml()+
+   `</div>`
+ ).join("");
+}
 async function previewReport(){
  if(!activeRecord||!activeRecord.tests.length)return;
  document.getElementById("reportPreviewCard").style.display="block";
@@ -2371,7 +2450,7 @@ async function commandPrint(){
 
  setTimeout(()=>window.print(),150);
 }
-async function printSelectedReports(){const tests=selectedPrintTests();if(!tests.length){alert("Please select at least one test.");return;}await preloadReportParameters(tests);buildPackedReportPages(tests);setTimeout(()=>window.print(),150);}
+function printSelectedReports(){const tests=selectedPrintTests();if(!tests.length){alert("Please select at least one test.");return;}buildPackedReportPages(tests);setTimeout(()=>window.print(),150);}
 function printReport(){openPrintCommand();}
 window.addEventListener("load",()=>setTimeout(renderResultQueue,300));
 </script><script>
@@ -4356,7 +4435,7 @@ document.addEventListener('DOMContentLoaded',()=>{refreshDoctorSuggestions();ren
  // 2) Graceful offline state; do not erase browser patient records when backend is unavailable.
  async function v67Health(){
    try{
-     const r=await fetch((window.RAYYAN_API_BASE || (location.protocol === 'file:' ? 'http://localhost:3000' : '')) + '/api/health',{cache:'no-store'});
+     const r=await fetch('http://localhost:3000/api/health',{cache:'no-store'});
      if(!r.ok)throw 0;
      $('v67OfflineNotice').style.display='none';
    }catch(e){
@@ -9392,7 +9471,7 @@ body.rayyan-auth-ready #rayyanSessionBar{display:flex}
     const allowed=new Set(['dashboard']);
     if(has('patient.register')||has('invoice.manage')){ allowed.add('patients'); allowed.add('samples'); }
     if(has('result.entry')||has('result.approve')||has('report.view')) allowed.add('reports');
-    if(has('accounting.view')) allowed.add('accounting');
+    if(has('accounting.view')) ['accounting','expenses','purchase-orders','doctor-billing'].forEach(x=>allowed.add(x));
     if(has('stock.manage')){ allowed.add('stock'); allowed.add('stock-requests'); allowed.add('stock-alerts'); allowed.add('stock-consumption'); }
     if(has('qc.manage')){ allowed.add('quality'); allowed.add('quality-add'); allowed.add('quality-list'); allowed.add('quality-flags'); }
     if(has('report.view')){
@@ -10906,22 +10985,19 @@ body.rayyan-auth-ready #rayyanSessionBar{display:flex}
       Locate the external profile heading generated by the
       existing report builder.
     */
-    // V185: Department label is optional and belongs WITH the test title
-    // inside the first three header columns.  Previously its presence
-    // prevented the CBC-style integration regex from matching at all.
-    const headingMatch = html.match(
-      /<div class="report-section">\s*(<div class="v160-assay-group">[\s\S]*?<\/div>)?\s*<h3>([\s\S]*?)<\/h3>/i
-    );
+    const headingMatch =
+      html.match(/<div class="report-section"><h3>([\s\S]*?)<\/h3>/i);
+
     if(!headingMatch) return html;
 
-    const departmentHtml=headingMatch[1]||'';
-    const titleHtml=headingMatch[2];
+    const titleHtml=headingMatch[1];
 
-    // Retain the existing department and title content, but relocate both
-    // into the integrated header; leave the Result column untouched.
+    /*
+      Mark the existing section/title rather than deleting content.
+    */
     html=html.replace(
-      headingMatch[0],
-      '<div class="report-section p7s2-integrated-profile"><h3 class="p7s2-original-title">'+titleHtml+'</h3>'
+      '<div class="report-section"><h3>',
+      '<div class="report-section p7s2-integrated-profile"><h3 class="p7s2-original-title">'
     );
 
     /*
@@ -10947,7 +11023,7 @@ body.rayyan-auth-ready #rayyanSessionBar{display:flex}
       '<thead>' +
         '<tr class="p7s2-profile-head-row">' +
           '<th colspan="3" class="p7s2-profile-title-cell">' +
-            departmentHtml + '<div class="p7s2-profile-title">' + titleHtml + '</div>' +
+            '<div class="p7s2-profile-title">' + titleHtml + '</div>' +
           '</th>' +
           '<th rowspan="2" class="result-col integrated-result-column-head p7s2-result-header-cell">' +
             resultHeader +
@@ -11836,7 +11912,8 @@ body.rayyan-auth-ready #rayyanSessionBar{display:flex}
  const $=id=>document.getElementById(id), esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])), money=v=>'Rs. '+Number(v||0).toLocaleString('en-PK',{maximumFractionDigits:2});
  const today=()=>{let d=new Date();return new Date(d-d.getTimezoneOffset()*60000).toISOString().slice(0,10)};
  function dates(a,b){if($(a)&&!$(a).value)$(a).value=today();if($(b)&&!$(b).value)$(b).value=today()}
- function printDoc(title,body){const w=window.open('','_blank','width=900,height=700');if(!w)return alert('Please allow pop-ups for printing.');w.document.write(`<!doctype html><html><head><title>${esc(title)}</title><style>body{font-family:Arial,sans-serif;color:#111;padding:28px}h1{margin:0;text-align:center;font-size:26px}h2{text-align:center;font-size:18px;margin:5px 0 20px}.meta{display:flex;justify-content:space-between;border-top:2px solid #111;border-bottom:1px solid #777;padding:8px 0;margin-bottom:15px}table{width:100%;border-collapse:collapse;font-size:12px}th,td{border:1px solid #bbb;padding:7px;text-align:left}th{background:#eef6f8}.foot{margin-top:18px;border-top:1px solid #777;padding-top:6px;font-size:9px;text-align:center}.doctor-print-head{text-align:center;border-bottom:1.5px solid #111;padding:0 0 5px;margin:0 0 4px}.doctor-print-lab{font-size:18px;font-weight:800;letter-spacing:.5px}.doctor-print-reg{font-size:7px;margin-top:1px}.doctor-print-title{font-size:9px;font-weight:800;letter-spacing:.8px;margin-top:2px}.doctor-print-meta{font-size:7.5px;padding:3px 0;margin:3px 0 5px;border-bottom:1px solid #888}.doctor-detail-table{font-size:8.25px!important;border-collapse:collapse!important}.doctor-detail-table th{font-size:7.75px!important;padding:3px!important;border:0!important;border-bottom:1.5px solid #555!important;background:transparent!important}.doctor-detail-table td{padding:2.75px 3px!important;line-height:1.16!important;border:0!important;border-bottom:1px solid #ddd!important;vertical-align:top!important}.doctor-detail-table .doctor-patient-start td{border-top:1.5px solid #777!important}.doctor-detail-table th:nth-child(n+4),.doctor-detail-table td:nth-child(n+4){text-align:right!important;white-space:nowrap}.doctor-print-total{text-align:right;border-top:1.5px solid #111;margin-top:5px;padding-top:4px;font-size:8.5px}@page{size:A4 portrait;margin:9mm}</style></head><body><h1>RAYYAN LAB</h1><h2>${esc(title)}</h2><div class="meta"><span>Registration R-59592</span><span>Printed: ${new Date().toLocaleString()}</span></div>${body}<div class="foot">Computer generated accounting document • RAYYAN LAB LIMS</div><script>window.onload=()=>setTimeout(()=>window.print(),250)<\/script></body></html>`);w.document.close()}
+ function printDoc(title,body){const w=window.open('','_blank','width=900,height=700');if(!w)return alert('Please allow pop-ups for printing.');w.document.write(`<!doctype html><html><head><title>${esc(title)}</title><style>body{font-family:Arial,sans-serif;color:#111;padding:28px}h1{margin:0;text-align:center;font-size:26px}h2{text-align:center;font-size:18px;margin:5px 0 20px}.meta{display:flex;justify-content:space-between;border-top:2px solid #111;border-bottom:1px solid #777;padding:8px 0;margin-bottom:15px}table{width:100%;border-collapse:collapse;font-size:12px}th,td{border:1px solid #bbb;padding:7px;text-align:left}th{background:#eef6f8}.foot{margin-top:18px;border-top:1px solid #777;padding-top:6px;font-size:9px;text-align:center}.doctor-print-head{text-align:center;border-bottom:1.5px solid #111;padding:0 0 5px;margin:0 0 4px}.doctor-print-lab{font-size:18px;font-weight:800;letter-spacing:.5px}.doctor-print-reg{font-size:7px;margin-top:1px}.doctor-print-title{font-size:9px;font-weight:800;letter-spacing:.8px;margin-top:2px}.doctor-print-meta{font-size:7.5px;padding:3px 0;margin:3px 0 5px;border-bottom:1px solid #888}.doctor-detail-table{font-size:8.25px!important;border-collapse:collapse!important}.doctor-detail-table th{font-size:7.75px!important;padding:3px!important;border:0!important;border-bottom:1.5px solid #555!important;background:transparent!important}.doctor-detail-table td{padding:2.75px 3px!important;line-height:1.16!important;border:0!important;border-bottom:1px solid #ddd!important;vertical-align:top!important}.doctor-detail-table .doctor-patient-start td{border-top:1.5px solid #777!important}.doctor-detail-table th:nth-child(n+4),.doctor-detail-table td:nth-child(n+4){text-align:right!important;white-space:nowrap}.doctor-print-total{text-align:right;border-top:1.5px solid #111;margin-top:5px;padding-top:4px;font-size:8.5px}@page{size:A4 portrait;margin:9mm}</style></head><body><h1>RAYYAN LAB</h1><h2>${esc(title)}</h2><div class="meta"><span>Registration R-59592</span><span>Printed: ${new Date().toLocaleString()}</span></div>${body}<div class="foot">Computer generated accounting document • RAYYAN LAB LIMS</div><script>window.onload=()=>setTimeout(()=>window.print(),250)<\/script>
+</body></html>`);w.document.close()}
  window.printAccountingSummary=()=>{const rows=$('accCenterRows')?.closest('table')?.outerHTML||'';printDoc('Accounting Summary',`<p><b>Period:</b> ${esc($('accFrom')?.value)} to ${esc($('accTo')?.value)}</p><table><tr><th>Gross</th><th>Discount</th><th>Net</th><th>Collected</th><th>Due</th><th>Invoices</th></tr><tr><td>${esc($('accGross')?.textContent)}</td><td>${esc($('accDiscount')?.textContent)}</td><td>${esc($('accNet')?.textContent)}</td><td>${esc($('accPaid')?.textContent)}</td><td>${esc($('accDue')?.textContent)}</td><td>${esc($('accInvoices')?.textContent)}</td></tr></table><h3>Center-wise Billing</h3>${rows}`)};
  window.loadExpenses=async()=>{dates('expFrom','expTo');if($('expDate')&&!$('expDate').value)$('expDate').value=today();try{const d=await apiRequest('/api/accounting/expenses?from='+encodeURIComponent($('expFrom').value)+'&to='+encodeURIComponent($('expTo').value));$('expenseRows').innerHTML=d.rows.length?d.rows.map(r=>`<tr><td><b>${esc(r.voucher_no)}</b></td><td>${esc(r.expense_date)}</td><td>${esc(r.category)}</td><td>${esc(r.payee||'—')}</td><td>${esc(r.description||'—')}</td><td>${esc(r.payment_mode)}</td><td>${money(r.amount)}</td><td><button class="btn light" onclick='printExpense(${JSON.stringify(r)})'>🖨 Print</button></td></tr>`).join(''):'<tr><td colspan="8" class="muted">No expenses found.</td></tr>'}catch(e){alert(e.message)}};
  window.saveExpense=async()=>{try{const amount=Number($('expAmount').value||0);if(amount<=0)return alert('Enter a valid expense amount.');const d=await apiRequest('/api/accounting/expenses',{method:'POST',body:JSON.stringify({expense_date:$('expDate').value,category:$('expCategory').value,payee:$('expPayee').value,amount,payment_mode:$('expMode').value,reference_no:$('expRef').value,description:$('expDesc').value})});['expPayee','expAmount','expRef','expDesc'].forEach(id=>{if($(id))$(id).value=''});$('expDate').value=today();await loadExpenses();alert('Expense saved: '+d.row.voucher_no)}catch(e){alert(e.message)}};
@@ -11947,12 +12024,7 @@ function printProReport(key){const d=proReportData[key];if(!d)return alert('Plea
     });
     const department=String(t?.department||t?.test_department||
       (Array.isArray(match)?match[2]:match?.department)||'').trim();
-    if(department && department.toLowerCase()!==name)return department;
-    // Staging fallback for established routine profiles only; do not infer
-    // department from arbitrary test names or alter Test Master records.
-    if(/\bcbc\b|complete blood count/i.test(name))return 'HEMATOLOGY';
-    if(/liver function tests|renal function tests|lipid profile|^uric acid$/i.test(name))return 'CHEMISTRY';
-    return '';
+    return department && department.toLowerCase()!==name ? department : '';
   }
   function currentTest(){
     try{return activeRecord?.tests?.[v55TestIndex]||null}catch(e){return null}
@@ -12731,96 +12803,87 @@ function printProReport(key){const d=proReportData[key];if(!d)return alert('Plea
 </style>
 <!-- END POINT12 V165 -->
 
-<!-- RAYYAN V186: final department/title alignment after all legacy report wrappers -->
-<style id="rayyan-v186-department-placement">
-#reportPreview .report-section.p7s2-integrated-profile .p7s2-profile-title-cell{
-  vertical-align:top!important;
-  padding-top:2px!important;
-  padding-bottom:2px!important;
-  background:#fff!important;
-}
-#reportPreview .report-section.p7s2-integrated-profile .p7s2-profile-title-cell > .v160-assay-group{
-  display:block!important;
-  margin:0 0 2px!important;
-  padding:0 0 0 5px!important;
-  border-left:3px solid #244f7d!important;
-  background:transparent!important;
-  line-height:1.12!important;
-}
-#reportPreview .report-section.p7s2-integrated-profile .p7s2-profile-title-cell > .p7s2-profile-title{
-  margin:0!important;
-  padding:0!important;
-  line-height:1.12!important;
-}
-#reportPreview .report-section.p7s2-integrated-profile > .v160-assay-group{display:none!important}
+<!-- STEP 36L: Secure public report QR, additive to locked printing -->
+<style id="rayyan-step36l-style">
+#rayyanQr36Actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:9px 0;padding:10px;background:#f2f8fc;border:1px solid #cbdfea;border-radius:8px}
+#rayyanQr36Actions small{color:#526879}#rayyanQr36Actions button{white-space:nowrap}
+@media print{#rayyanQr36Actions{display:none!important}}
 </style>
-<script id="rayyan-v186-department-placement">
+<script id="rayyan-step36l-script">
 (function(){
-  'use strict';
-  const previous=window.reportSectionHtml;
-  if(typeof previous!=='function')return;
-  window.reportSectionHtml=function(){
-    const html=previous.apply(this,arguments);
-    if(typeof html!=='string'||!html.includes('p7s2-integrated-profile'))return html;
-    try{
-      const host=document.createElement('div');host.innerHTML=html;
-      const section=host.querySelector('.report-section.p7s2-integrated-profile');
-      const cell=section?.querySelector('.p7s2-profile-title-cell');
-      if(!section||!cell)return html;
-      const external=section.querySelector(':scope > .v160-assay-group');
-      const inside=cell.querySelector(':scope > .v160-assay-group');
-      if(external){
-        if(!inside)cell.insertBefore(external,cell.firstChild);
-        else external.remove();
-      }
-      return host.innerHTML;
-    }catch(err){console.warn('V186 heading placement:',err);return html}
-  };
+ 'use strict';
+ let current=null;
+ const $=id=>document.getElementById(id);
+ function selected(){
+   if(!((typeof activeRecord!=='undefined')?activeRecord:null))return [];
+   const checks=[...document.querySelectorAll('.print-test')];
+   if(!checks.length)return [];
+   return checks.filter(x=>x.checked).map(x=>activeRecord.tests[Number(x.dataset.index)]).filter(Boolean);
+ }
+ function signature(){return selected().map(t=>String(t.id||t.name)).join('|')}
+ function invalidate(){current=null;document.querySelectorAll('#rayyanQr36Actions a').forEach(x=>x.remove());const m=$('rayyanQr36Message');if(m)m.textContent='Select approved tests, then generate a private report QR.'}
+ function paint(){
+   const root=$('reportPreview');
+   if(!root)return;
+   const invoice=String(((typeof activeRecord!=='undefined')?activeRecord:null)?.invoiceNo||'');
+   const valid=current&&current.invoice===invoice&&current.signature===signature();
+   // Only touch report patient QR, never invoice QR or A4 page geometry.
+   root.querySelectorAll('.patient-qr img').forEach(img=>{
+     if(valid&&typeof window.rayyanDynamicQR==='function'){
+       img.src=window.rayyanDynamicQR(current.url);
+       img.alt='Secure approved report QR';
+     }else{
+       img.removeAttribute('src');img.alt='Secure QR not issued';
+     }
+   });
+ }
+ async function create(){
+   const rec=((typeof activeRecord!=='undefined')?activeRecord:null);
+   if(!rec?.invoiceNo){alert('Open a saved invoice in Results Center first.');return}
+   if(typeof apiOnline!=='undefined'&&!apiOnline){alert('Online database required for secure QR.');return}
+   const tests=selected();
+   if(!tests.length){alert('Select at least one test for the report.');return}
+   const btn=$('rayyanQr36Create'),msg=$('rayyanQr36Message');
+   btn.disabled=true;msg.textContent='Checking database approvals…';
+   try{
+     const data=await apiRequest('/api/results?'+new URLSearchParams({invoice_no:rec.invoiceNo}));
+     const rows=Array.isArray(data)?data:(data.results||[]);
+     const ids=[];
+     for(const t of tests){
+       const matches=rows.filter(r=>String(r.test_id)===String(t.id));
+       const distinct=[...new Set(matches.map(r=>String(r.invoice_test_id)))];
+       if(distinct.length!==1||!matches.length||matches.some(r=>String(r.status).toLowerCase()!=='approved'||!r.approved_at))
+         throw Error('Selected test not fully approved in database: '+t.name);
+       ids.push(distinct[0]);
+     }
+     if(new Set(ids).size!==ids.length)throw Error('Duplicate invoice test mapping. Cannot safely issue QR.');
+     const created=await apiRequest('/api/report-qr-links',{method:'POST',body:JSON.stringify({invoiceNo:rec.invoiceNo,invoiceTestIds:ids})});
+     if(!created.ok||!/^\/r\/[a-f0-9]{64}$/.test(created.path||''))throw Error('Unexpected secure QR response');
+     const base=window.RAYYAN_PUBLIC_REPORT_ORIGIN||location.origin;
+     if(!/^https:\/\//.test(base)&&!/^http:\/\/localhost(?::\d+)?$/.test(base))throw Error('HTTPS is required for public QR links');
+     const url=new URL(created.path,base).href;
+     current={invoice:rec.invoiceNo,signature:signature(),url};
+     msg.textContent='Private report QR ready. Preview the selected report to print its QR.';
+     document.querySelectorAll('#rayyanQr36Actions a').forEach(x=>x.remove());
+     const a=document.createElement('a');a.href=url;a.target='_blank';a.rel='noopener noreferrer';a.textContent='Open secure report';a.style.fontWeight='bold';$('rayyanQr36Actions').appendChild(a);
+     paint();
+   }catch(e){current=null;msg.textContent='QR not issued: '+(e.message||'Unknown error');paint()}
+   finally{btn.disabled=false}
+ }
+ function ensure(){
+   const anchor=$('printSelection');if(!anchor||$('rayyanQr36Actions'))return;
+   const box=document.createElement('div');box.id='rayyanQr36Actions';
+   const btn=document.createElement('button');btn.type='button';btn.id='rayyanQr36Create';btn.className='btn primary';btn.textContent='Generate Secure Report QR';btn.addEventListener('click',create);
+   const msg=document.createElement('small');msg.id='rayyanQr36Message';msg.textContent='Select approved tests, then generate a private report QR.';
+   box.append(btn,msg);anchor.insertAdjacentElement('afterend',box);
+   anchor.addEventListener('change',invalidate);
+ }
+ const previous=window.buildPackedReportPages;
+ if(typeof previous==='function'){
+   window.buildPackedReportPages=function(...args){const result=previous.apply(this,args);paint();return result};
+ }
+ const oldRender=window.renderPrintSelection;
+ if(typeof oldRender==='function')window.renderPrintSelection=function(...args){const r=oldRender.apply(this,args);ensure();invalidate();return r};
+ document.addEventListener('DOMContentLoaded',ensure);
 })();
 </script>
-<!-- END RAYYAN V186 -->
-
-<!-- RAYYAN V187: department label in the free space above the clinical header.
-     Scope: integrated profile heading ONLY. Result column and pagination untouched. -->
-<style id="rayyan-v187-department-prominence">
-/* Put the department in the previously unused strip ABOVE the title/header.
-   Do not change row height or the established four-column widths. */
-#reportPreview .report-section.p7s2-integrated-profile .p7s2-profile-title-cell{
-  position:relative!important;
-  overflow:visible!important;
-}
-#reportPreview .report-section.p7s2-integrated-profile .p7s2-profile-title-cell > .v160-assay-group{
-  position:absolute!important;
-  top:-19px!important;
-  left:0!important;
-  right:auto!important;
-  width:max-content!important;
-  max-width:100%!important;
-  margin:0!important;
-  padding:1px 6px!important;
-  border-left:4px solid #244f7d!important;
-  background:#fff!important;
-  color:#244f7d!important;
-  font-size:13px!important;
-  font-weight:900!important;
-  line-height:1.15!important;
-  letter-spacing:.55px!important;
-  white-space:nowrap!important;
-  text-transform:uppercase!important;
-  z-index:2!important;
-}
-/* Reserve the department strip inside the section's existing top spacing,
-   without changing the Result/Tracking header or its rowspan. */
-#reportPreview .report-section.p7s2-integrated-profile{
-  margin-top:20px!important;
-}
-</style>
-<!-- END RAYYAN V187 -->
-
-<!-- RAYYAN V188: thin divider between test title and TEST/UNIT/REFERENCE RANGE only -->
-<style id="rayyan-v188-clinical-heading-divider">
-#reportPreview .report-section.p7s2-integrated-profile .p7s2-column-head > th:nth-child(-n+3){
-  border-top:1px solid #c5d0db!important;
-}
-</style>
-<!-- END RAYYAN V188 -->
