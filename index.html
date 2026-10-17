@@ -12879,10 +12879,16 @@ function printProReport(key){const d=proReportData[key];if(!d)return alert('Plea
      }
      if(new Set(ids).size!==ids.length)throw Error('Duplicate invoice test mapping.');
      const created=await apiRequest('/api/report-qr-links',{method:'POST',body:JSON.stringify({invoiceNo:invoice,invoiceTestIds:ids})});
-     if(!created.ok||!/^\/r\/[a-f0-9]{64}$/.test(created.path||''))throw Error('Unexpected secure QR response.');
-     const base=window.RAYYAN_PUBLIC_REPORT_ORIGIN||location.origin;
-     if(!/^https:\/\//.test(base)&&!/^http:\/\/localhost(?::\d+)?$/.test(base))throw Error('HTTPS required for secure report QR.');
-     const url=new URL(created.path,base).href;
+     if(!created.ok||!/^\/r\/#(?:[a-f0-9]{64})$/.test(created.path||''))throw Error('Unexpected secure QR response.');
+     // Local Wi-Fi QA only. Production must use a configured HTTPS origin.
+     const qaOrigin='http://192.168.0.115:3000';
+     const configuredOrigin=window.RAYYAN_PUBLIC_REPORT_ORIGIN;
+     const base=configuredOrigin||((location.hostname==='localhost'||location.hostname==='127.0.0.1')?qaOrigin:location.origin);
+     const parsedBase=new URL(base);
+     const localQa=(parsedBase.protocol==='http:'&&parsedBase.hostname==='192.168.0.115'&&parsedBase.port==='3000');
+     const localhostQa=(parsedBase.protocol==='http:'&&['localhost','127.0.0.1'].includes(parsedBase.hostname));
+     if(parsedBase.protocol!=='https:'&&!localQa&&!localhostQa)throw Error('HTTPS required for secure report QR.');
+     const url=new URL(created.path,parsedBase.origin).href;
      // Do not attach an older asynchronous response to a different patient/selection.
      if(String(rec()?.invoiceNo||'')!==invoice ||
         (commandSnapshot!==null && key(commandSelectedTests())!==commandSnapshot) ||
@@ -12977,3 +12983,76 @@ function printProReport(key){const d=proReportData[key];if(!d)return alert('Plea
  });
 })();
 </script>
+
+<style id="rayyan-cbc-compact-parity-qa-20261017">
+
+/* RAYYAN CBC COMPACT PARITY QA 2026-10-17
+   Only CBC report sections. Keep the original four-column table, A4 footer
+   reserve and two-column graph. Do not alter other tests. */
+#reportPreview .report-page .report-section:has(> .v179-cbc-graph) {
+  margin-top:3px!important;
+}
+#reportPreview .report-page .report-section:has(> .v179-cbc-graph) > h3 {
+  margin:1px 0!important;
+  padding:4px 7px!important;
+  font-size:12px!important;
+  line-height:1.12!important;
+}
+#reportPreview .report-page .report-section:has(> .v179-cbc-graph) .report-table {
+  margin-top:2px!important;
+  margin-bottom:2px!important;
+}
+#reportPreview .report-page .report-section:has(> .v179-cbc-graph) .report-table th,
+#reportPreview .report-page .report-section:has(> .v179-cbc-graph) .report-table td {
+  padding:1.5px 4px!important;
+  line-height:1.06!important;
+  font-size:10px!important;
+}
+#reportPreview .report-page .report-section:has(> .v179-cbc-graph) .cbc-diff-row td {
+  padding:4px 5px 2px!important;
+  line-height:1.12!important;
+  font-size:10px!important;
+}
+#reportPreview .report-page .report-section:has(> .v179-cbc-graph) .integrated-result-title {
+  padding:2px 3px!important;
+  font-size:10px!important;
+}
+#reportPreview .report-page .report-section:has(> .v179-cbc-graph) .integrated-result-meta {
+  padding:1px 2px!important;
+  min-height:9px!important;
+  font-size:7px!important;
+}
+#reportPreview .report-page .report-section:has(> .v179-cbc-graph) .result-cell-content {
+  min-height:12px!important;
+}
+#reportPreview .report-page .report-section > .v179-cbc-graph {
+  margin-top:2px!important;
+  padding:0 2px!important;
+  column-gap:9px!important;
+  row-gap:0!important;
+}
+#reportPreview .report-page .v179-cbc-graph .full-result-graph-title-v41 {
+  padding:2px 4px!important;
+  margin:0 0 2px!important;
+  font-size:10px!important;
+  line-height:1.1!important;
+}
+#reportPreview .report-page .v179-cbc-graph .graph-row-v41 {
+  grid-template-rows:auto 9px!important;
+  gap:1px 4px!important;
+  padding:2px 2px 2px!important;
+  margin:0!important;
+  min-height:0!important;
+}
+#reportPreview .report-page .v179-cbc-graph .graph-test-v41 {
+  font-size:9px!important;
+  line-height:1.1!important;
+}
+#reportPreview .report-page .v179-cbc-graph .graph-scale-v41 {height:8px!important;}
+#reportPreview .report-page .v179-cbc-graph .graph-value-v41 {font-size:9px!important;}
+#reportPreview .report-page .v179-cbc-graph .graph-status-v41 {font-size:8px!important;}
+#reportPreview .report-page .report-section:has(> .v179-cbc-graph) .report-note {
+  margin:2px 0!important;
+  font-size:8px!important;
+}
+</style>
