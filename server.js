@@ -3335,6 +3335,8 @@ async function qrEligibleTests(db,invoiceId,ids){
 app.post('/api/report-qr-links',requireAuth,requirePermission('report.view'),async(req,res)=>{
   const invoiceNo=String(req.body?.invoiceNo||'').trim();
   const ids=req.body?.invoiceTestIds;
+  const expiryHours=Number(req.body?.expiryHours??168);
+  if(!Number.isInteger(expiryHours)||expiryHours<1||expiryHours>720) return res.status(400).json({ok:false,error:'QR expiry must be 1 to 720 hours'});
   if(!invoiceNo||invoiceNo.length>100||!Array.isArray(ids)||ids.length<1||ids.length>100)
     return res.status(400).json({ok:false,error:'Invoice and selected test IDs required'});
   const clean=ids.map(positiveInteger);
@@ -3354,14 +3356,14 @@ app.post('/api/report-qr-links',requireAuth,requirePermission('report.view'),asy
     const token=randomBytes(32).toString('hex');
     const hash=createHash('sha256').update(token).digest('hex');
     const saved=await pool.query(`INSERT INTO report_qr_links
-      (invoice_id,token_hash,selected_invoice_test_ids,created_by)
-      VALUES($1,$2,$3::jsonb,$4) RETURNING id,created_at`,
-      [inv.id,hash,JSON.stringify(clean),req.user.userId]);
+      (invoice_id,token_hash,selected_invoice_test_ids,created_by,expires_at)
+      VALUES($1,$2,$3::jsonb,$4,NOW()+($5::int*INTERVAL '1 hour')) RETURNING id,created_at,expires_at`,
+      [inv.id,hash,JSON.stringify(clean),req.user.userId,expiryHours]);
     await writeAudit(pool,req,{action:'CREATE',module:'Report QR',entityType:'report_qr_link',
       entityId:saved.rows[0].id,description:'Patient report QR link created'});
     res.set('Cache-Control','no-store');
     res.status(201).json({ok:true,id:saved.rows[0].id,token,
-      path:'/r/'+token,createdAt:saved.rows[0].created_at,
+      path:'/r/#'+token,createdAt:saved.rows[0].created_at,expiresAt:saved.rows[0].expires_at,
       warning:'Anyone with this link can view selected approved report results. Keep it private.'});
   }catch(e){console.error('Create patient QR:',e);res.status(500).json({ok:false,error:'Unable to create report QR'});}
 });
@@ -3385,7 +3387,7 @@ app.get('/api/report-qr/:token',qrReportThrottle,async(req,res)=>{
     const {createHash}=await import('node:crypto');
     const hash=createHash('sha256').update(token).digest('hex');
     const linkResult=await pool.query(`SELECT id,invoice_id,selected_invoice_test_ids
-      FROM report_qr_links WHERE token_hash=$1 AND revoked_at IS NULL LIMIT 1`,[hash]);
+      FROM report_qr_links WHERE token_hash=$1 AND revoked_at IS NULL AND expires_at>NOW() LIMIT 1`,[hash]);
     if(!linkResult.rowCount)return res.status(404).json({ok:false,error:'Report unavailable'});
     const link=linkResult.rows[0];
     const ids=link.selected_invoice_test_ids;
@@ -3405,64 +3407,39 @@ app.get('/api/report-qr/:token',qrReportThrottle,async(req,res)=>{
       ORDER BY tr.invoice_test_id,tp.sort_order,tp.id`,[ids]);
     const reports=eligible.rows.map(t=>({...t,results:rows.rows.filter(r=>String(r.invoice_test_id)===String(t.id))}));
     await pool.query(`UPDATE report_qr_links SET access_count=access_count+1,last_accessed_at=NOW()
-      WHERE id=$1 AND revoked_at IS NULL`,[link.id]);
+      WHERE id=$1 AND revoked_at IS NULL AND expires_at>NOW()`,[link.id]);
     res.json({ok:true,patient:header.rows[0],tests:reports});
   }catch(e){console.error('Patient QR view:',e);res.status(500).json({ok:false,error:'Unable to load report'});}
 });
-// Public patient report viewer. Token is read only from the URL fragment, so
-// it is not sent in the initial HTML request, server logs or Referer headers.
-app.get('/r/:token',(_req,res)=>{
-  res.set({'Cache-Control':'no-store','Referrer-Policy':'no-referrer',
-    'X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; img-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"});
-  res.type('html').send(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>RAYYAN LAB | Approved Report</title><style>
-  *{box-sizing:border-box}body{margin:0;background:#e9eef2;color:#152a36;font:12px Arial,sans-serif}.toolbar{max-width:210mm;margin:12px auto;text-align:right}.toolbar button{background:#146da2;color:white;border:0;border-radius:5px;padding:10px 18px;cursor:pointer}.page{width:210mm;height:297mm;min-height:297mm;margin:12px auto;background:white;padding:9mm 12mm 10mm;box-shadow:0 2px 15px #0002;display:flex;flex-direction:column}.letterhead img{display:block;width:100%;height:auto;max-height:47mm;object-fit:contain}.patient{display:grid;grid-template-columns:1fr 1fr;gap:5px 18px;padding:10px 0 9px;border-bottom:2px solid #176b9e}.patient .item{display:flex;gap:5px;min-width:0}.patient b{white-space:nowrap}.patient span{overflow-wrap:anywhere}.section{margin:14px 0 4px;break-inside:avoid}.section h2{text-align:center;font-size:15px;text-transform:uppercase;margin:5px 0 10px;color:#123c57}.report-table{width:100%;border-collapse:collapse;table-layout:fixed}.report-table th{background:#e8f2f8;color:#123c57;text-align:left;border:1px solid #c5d7e3;padding:7px 5px;font-size:10px}.report-table td{padding:6px 5px;border-bottom:1px solid #d8e2e9;font-size:11px;vertical-align:middle;overflow-wrap:anywhere}.report-table .result{font-weight:700;text-align:right}.report-table .abnormal{color:#b62020}.diff td{font-weight:bold;background:#f1f5f8}.graph-title{font-size:11px;font-weight:bold;margin:12px 0 5px}.graph-row{display:grid;grid-template-columns:29% 36% 19% 16%;gap:5px;align-items:center;padding:4px 0;border-bottom:1px solid #edf0f2;font-size:10px}.scale{height:10px;position:relative;display:flex;border:1px solid #a6b5c0}.scale span{flex:1}.scale .low{background:#cce5fb}.scale .normal{background:#cbeed6}.scale .high{background:#f9c7c7}.marker{position:absolute;top:-3px;height:15px;width:2px;background:#162c42}.graph-result{text-align:right;font-weight:bold}.footer{margin-top:auto;padding-top:8px;border-top:1px solid #a4bccd;text-align:center;font-size:10px}.verified{border:1px solid #9eb8c8;padding:6px;margin:7px 0;font-weight:bold}.doctors{display:grid;grid-template-columns:1fr 1fr;text-align:left;gap:15px;padding:8px 5px}.contact{border-top:1px solid #9eb8c8;padding-top:6px}.notice{margin:15px auto;padding:12px;background:#eef6fa;max-width:210mm}.hidden{display:none!important}@media(max-width:850px){.page:not(.packing-page){width:100%;height:auto;min-height:0;margin:0;padding:14px;box-shadow:none}.patient{grid-template-columns:1fr}.toolbar{padding:8px;margin:0}.graph-row{grid-template-columns:25% 34% 21% 20%}}@page{size:A4;margin:0}@media print{body{background:white}.toolbar,.notice{display:none!important}.page{width:210mm;height:297mm;min-height:297mm;box-shadow:none;margin:0;padding:9mm 12mm 10mm;break-after:page;page-break-after:always}.page:last-child{break-after:auto;page-break-after:auto}.patient{grid-template-columns:1fr 1fr}.section{break-inside:avoid}}
-  </style></head><body><div class="toolbar"><button id="print" class="hidden">Print / Save PDF</button></div><div id="message" class="notice">Verifying approved report…</div><div id="pages"></div><script>
-  (async()=>{'use strict';const msg=document.getElementById('message'),pages=document.getElementById('pages'),button=document.getElementById('print');
-  const el=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text==null?'—':String(text);return n};
-  const date=v=>{if(!v)return '—';const d=new Date(v);return Number.isNaN(d.getTime())?'—':d.toLocaleDateString('en-GB')};
-  const range=(r,gender)=>{const g=String(gender||'').toLowerCase();return(g.includes('female')?r.ref_female:g.includes('child')?r.ref_children:r.ref_male)||r.ref_male||r.ref_female||r.ref_children||'—'};
-  const limits=v=>{const numbers=String(v||'').match(/-?\d+(?:\.\d+)?/g);if(!numbers)return null;const n=numbers.map(Number);if(n.length>=2)return [n[0],n[1]];if(String(v).includes('<'))return [0,n[0]];if(String(v).includes('>'))return [n[0],n[0]*2];return null};
-  const status=(value,ref)=>{const n=Number(value),r=limits(ref);if(!String(value||'').trim()||!Number.isFinite(n)||!r)return '';return n<r[0]?'Low':n>r[1]?'High':'Normal'};
-  const footer=()=>{const f=el('footer','footer');f.append(el('div','','All results should be interpreted and correlated by physician'),el('div','verified','Electronically verified Report, no signature(s) required. Not valid for legal proceeding.'));const docs=el('div','doctors');const a=el('div'),b=el('div');a.append(el('b','','Dr. Umer Saeed Ansari'),el('div','','M.B.B.S, M.Phil (King Edward Medical College)'),el('div','','PhD Biochemistry'),el('div','','Consultant Pathologist'));b.append(el('b','','Dr. Saman Saeed'),el('div','','M.B.B.S (Pb), M.Phil'),el('div','','Consultant Pathologist'));docs.append(a,b);f.append(docs,el('div','contact','03334416493  ·  03219409941  ·  1183 1 D2 Green Town, Bagrian Chowk, Lahore'));return f};
-  const makePage=p=>{const page=el('article','page'),header=el('div','letterhead'),img=el('img');img.src='/rayyan_lab_letterhead_header.png';img.alt='RAYYAN LAB official letterhead';header.append(img);page.append(header);const info=el('div','patient');for(const [label,value] of [['Patient',p.patient_name],['Father/Husband',p.father_husband],['Age',p.age],['Gender',p.gender],['MR Number',p.mr_number],['Phone Number',p.phone],['CNIC',p.cnic],['Registration Location',p.registration_location],['Registration Date',date(p.registration_date)],['Ref by',p.ref_by],['Invoice No',p.invoice_no]]){const row=el('div','item');row.append(el('b','',label+':'),el('span','',value));info.append(row)}page.append(info);return page};
-  const addTest=(page,t,p)=>{const section=el('section','section');section.append(el('h2','',t.name));const table=el('table','report-table'),head=el('thead'),tr=el('tr');for(const [text,width] of [['TEST','43%'],['UNIT','10%'],['REFERENCE RANGE','29%'],['RESULT','18%']]){const th=el('th','',text);th.style.width=width;tr.append(th)}head.append(tr);table.append(head);const body=el('tbody');let diff=false;const graph=[];for(const r of t.results||[]){if(r.result_value==null||String(r.result_value).trim()==='')continue;const name=String(r.parameter_name||''),ref=range(r,p.gender),st=status(r.result_value,ref);if(/cbc|complete blood count/i.test(t.name)&&!diff&&/^neutrophils?$/i.test(name.trim())){const d=el('tr','diff'),td=el('td','','DIFFERENTIAL LEUKOCYTES COUNT:');td.colSpan=4;d.append(td);body.append(d);diff=true}const row=el('tr');for(const val of [name,r.unit||'—',ref])row.append(el('td','',val));const result=el('td','result'+(st==='High'||st==='Low'?' abnormal':''));result.textContent=(st==='High'?'↑ ':st==='Low'?'↓ ':'')+String(r.result_value);row.append(result);body.append(row);if(st){graph.push({name,ref,result:r.result_value,status:st})}}table.append(body);section.append(table);if(graph.length){section.append(el('div','graph-title','Result Graph / Reference Indicator'));for(const g of graph){const row=el('div','graph-row');row.append(el('span','',g.name));const scale=el('div','scale');for(const c of ['low','normal','high'])scale.append(el('span',c));const marker=el('i','marker'),r=limits(g.ref),v=Number(g.result);marker.style.left=r&&r[1]>r[0]?Math.max(2,Math.min(98,25+50*(v-r[0])/(r[1]-r[0])))+'%':'50%';scale.append(marker);row.append(scale,el('span','',g.ref),el('span','graph-result',String(g.result)));section.append(row)}}section.append(el('p','','Note: Results are reported according to the laboratory reference ranges shown above. Clinical correlation is advised.'));page.append(section)};
-  // Pack complete sections into A4 pages using actual DOM geometry, like the Main Lab preview.
-  // The offscreen measuring host always uses desktop A4 dimensions, even on mobile.
-  const packTests=async(patient,tests)=>{
-    const host=el('div','');host.style.cssText='position:absolute;left:-20000px;top:0;width:210mm;visibility:hidden;pointer-events:none';document.body.append(host);
-    let page=null,placed=0;const built=[];
-    const newPage=()=>{page=makePage(patient);page.classList.add('packing-page');page.style.margin='0';page.append(footer());host.append(page);built.push(page);placed=0;};
-    const fits=()=>{const f=page.querySelector('.footer'),last=f.previousElementSibling;
-      const bottom=page.getBoundingClientRect().bottom-35;
-      return f.getBoundingClientRect().bottom<=bottom+1 && last.getBoundingClientRect().bottom+8<=f.getBoundingClientRect().top;
-    };
-    try{
-      newPage();
-      // The letterhead must load before section heights are measured.
-      const img=page.querySelector('.letterhead img');
-      if(img&&!img.complete)await Promise.race([new Promise(resolve=>{img.addEventListener('load',resolve,{once:true});img.addEventListener('error',resolve,{once:true})}),new Promise(resolve=>setTimeout(resolve,2500))]);
-      for(const t of tests){
-        const sectionHolder=el('div','test-holder');addTest(sectionHolder,t,patient);
-        const section=sectionHolder.firstElementChild;
-        page.insertBefore(section,page.querySelector('.footer'));
-        if(!fits()&&placed>0){section.remove();newPage();page.insertBefore(section,page.querySelector('.footer'));}
-        if(!fits()){
-          // Never silently clip a long test; retain its content and surface a warning.
-          page.classList.add('oversize-page');
-        }
-        placed++;
-      }
-      for(const pg of built){pg.classList.remove('packing-page');pg.style.margin='';pages.append(pg)}
-      if(built.some(pg=>pg.classList.contains('oversize-page'))){
-        const warning=el('div','notice','One or more long tests may exceed an A4 page. Check Print Preview before printing.');
-        pages.before(warning);
-      }
-    }finally{host.remove()}
-  };
-  const token=location.pathname.split('/').pop();if(!/^[a-f0-9]{64}$/.test(token)){msg.textContent='Report link is invalid.';return}
-  try{const response=await fetch('/api/report-qr/'+encodeURIComponent(token),{cache:'no-store',credentials:'omit'});if(!response.ok)throw Error('Report unavailable');const data=await response.json();if(!data.ok||!Array.isArray(data.tests)||!data.tests.length)throw Error('Report unavailable');await packTests(data.patient||{},data.tests);msg.classList.add('hidden');button.classList.remove('hidden');button.addEventListener('click',()=>window.print())}catch(e){pages.replaceChildren();msg.textContent='This report is unavailable, unapproved, or the QR link has been revoked.'}
-  })();
-  </script></body></html>`);
+// New QR links use /r/#token so the initial HTML request contains no token.
+// Existing legacy /r/:token links redirect for backward compatibility; their first request still contains the token.
+app.get('/r/:token',(req,res)=>{
+  res.set({'Cache-Control':'no-store','Referrer-Policy':'no-referrer'});
+  if(!/^[a-f0-9]{64}$/.test(req.params.token))return res.status(404).send('Report unavailable');
+  return res.redirect(302,'/r/#'+req.params.token);
+});
+// QR uses the ORIGINAL Main Lab report functions and CSS (isolated integration QA).
+// Static asset names are fixed; no user-controlled filesystem path is accepted.
+const qrQaAssetMap = Object.freeze({
+  '/rayyan-qr-original-viewer.js': ['rayyan-qr-original-viewer.js', 'application/javascript; charset=utf-8'],
+  '/rayyan-original-report.js': ['rayyan-original-report.js', 'application/javascript; charset=utf-8'],
+  '/rayyan-original-report.css': ['rayyan-original-report.css', 'text/css; charset=utf-8'],
+  '/rayyan-qr-encoder.js': ['rayyan-qr-encoder.js', 'application/javascript; charset=utf-8']
+});
+for (const [route, [filename, contentType]] of Object.entries(qrQaAssetMap)) {
+  app.get(route, (_req, res) => {
+    res.set('Content-Type', contentType);
+    res.set('Cache-Control', 'no-store');
+    res.set('X-Content-Type-Options', 'nosniff');
+    return res.sendFile(path.join(__dirname, filename));
+  });
+}
+app.get('/r/', (_req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.set('Referrer-Policy', 'no-referrer');
+  res.set('X-Content-Type-Options', 'nosniff');
+  res.set('Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
+  return res.sendFile(path.join(__dirname, 'RAYYAN_LAB_QR_ORIGINAL_VIEWER_QA.html'));
 });
 
 // ===== END STEP 36 BACKEND =====
