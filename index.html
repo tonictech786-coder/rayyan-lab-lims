@@ -9792,10 +9792,20 @@ body.rayyan-auth-ready #rayyanSessionBar{display:flex}
     if(bracketed)add(bracketed[1]);
     return codes;
   }
+  let v135TestMasterLookup=null;
+  let v135TestMasterLookupAt=0;
+  async function v135SharedTestMaster(){
+    const now=Date.now();
+    if(!v135TestMasterLookup || now-v135TestMasterLookupAt>15000){
+      v135TestMasterLookupAt=now;
+      v135TestMasterLookup=apiRequest('/api/tests?all=1').catch(e=>{v135TestMasterLookup=null;throw e;});
+    }
+    return v135TestMasterLookup;
+  }
   async function resolveTestId(t){
     if(!t || !apiOnline)return t?.id||'';
     try{
-      const rows=await apiRequest('/api/tests?all=1');
+      const rows=await v135SharedTestMaster();
       const tests=Array.isArray(rows)?rows:[];
       const wanted=v135Norm(t.name);
       const codes=v135TestCodes(t);
@@ -9887,7 +9897,10 @@ body.rayyan-auth-ready #rayyanSessionBar{display:flex}
 
   async function hydrateInvoiceResults(record){
     if(!record?.invoiceNo || record.invoiceNo==='—' || !apiOnline)return;
-    for(const t of (record.tests||[])) await resolveTestId(t);
+    const invoiceTests=record.tests||[];
+    for(let i=0;i<invoiceTests.length;i+=4){
+      await Promise.all(invoiceTests.slice(i,i+4).map(t=>resolveTestId(t)));
+    }
     v55ParamsCache={};
 
     let data=await apiRequest('/api/results?'+new URLSearchParams({invoice_no:record.invoiceNo}));
@@ -13297,10 +13310,10 @@ function printProReport(key){const d=proReportData[key];if(!d)return alert('Plea
       if(!Array.isArray(rows))throw new Error('Invalid database results response.');
       const cache=readResults();
       const paramsByTest=await Promise.all(tests.map(test=>v55GetParams(test)));
-      for(const [test,testIndex] of tests.entries()){
+      for(const [testIndex,test] of tests.entries()){
         const same=rows.filter(r=>String(r.test_id)===String(test.id));
         const invoiceIds=new Set(same.map(r=>String(r.invoice_test_id)));
-        if(!same.length||invoiceIds.size!==1)throw new Error('Missing or ambiguous database results: '+test.name);
+        if(!same.length||invoiceIds.size!==1)throw new Error('Missing or ambiguous database results: '+(test.name||('Test #'+(testIndex+1))));
         if(same.some(r=>String(r.status).toLowerCase()!=='approved'||!r.approved_at))
           throw new Error('Database approval incomplete: '+test.name);
         const params=paramsByTest[testIndex];
