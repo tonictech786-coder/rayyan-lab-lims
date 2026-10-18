@@ -9743,14 +9743,36 @@ body.rayyan-auth-ready #rayyanSessionBar{display:flex}
   };
 
   function v135Norm(v){return String(v||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim()}
+  function v135TestCodes(t){
+    const codes=new Set();
+    const add=v=>{const code=String(v||'').trim().toUpperCase();if(/^[A-Z][A-Z0-9_]{1,49}$/.test(code))codes.add(code)};
+    add(t?.code);add(t?.test_code);add(t?.testCode);
+    // Recognize a short code at the beginning or in parentheses, e.g.
+    // "RFT (Renal Function Test)" or "Renal Function Tests (RFT)".
+    const name=String(t?.name||'').trim();
+    const leading=name.match(/^([A-Za-z][A-Za-z0-9_]{1,9})\s*\(/);
+    const bracketed=name.match(/\(([A-Za-z][A-Za-z0-9_]{1,9})\)\s*$/);
+    if(leading)add(leading[1]);
+    if(bracketed)add(bracketed[1]);
+    return codes;
+  }
   async function resolveTestId(t){
-    if(!t?.name || !apiOnline)return t?.id||'';
+    if(!t || !apiOnline)return t?.id||'';
     try{
       const rows=await apiRequest('/api/tests?all=1');
+      const tests=Array.isArray(rows)?rows:[];
       const wanted=v135Norm(t.name);
-      let hit=(rows||[]).find(x=>v135Norm(x.name)===wanted || v135Norm(x.code)===wanted);
-      if(!hit){
-        const candidates=(rows||[]).filter(x=>{const n=v135Norm(x.name),c=v135Norm(x.code);return (n&&wanted&&(n.includes(wanted)||wanted.includes(n))) || (c&&wanted===c)});
+      const codes=v135TestCodes(t);
+      // Prefer a unique exact Test Master code; never guess between duplicates.
+      const codeHits=tests.filter(x=>codes.has(String(x.code||'').trim().toUpperCase()));
+      let hit=codeHits.length===1?codeHits[0]:null;
+      if(!hit && codeHits.length>1)throw new Error('Ambiguous database test code for '+(t.name||'test'));
+      if(!hit && wanted){
+        const exact=tests.filter(x=>v135Norm(x.name)===wanted || v135Norm(x.code)===wanted);
+        if(exact.length===1)hit=exact[0];
+      }
+      if(!hit && wanted){
+        const candidates=tests.filter(x=>{const n=v135Norm(x.name),c=v135Norm(x.code);return (n&&wanted&&(n.includes(wanted)||wanted.includes(n))) || (c&&wanted===c)});
         if(candidates.length===1)hit=candidates[0];
       }
       if(hit?.id){t.id=hit.id;return hit.id}
