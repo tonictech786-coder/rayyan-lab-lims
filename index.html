@@ -1683,7 +1683,8 @@ function readInvoices(){
 function readResults(){return JSON.parse(localStorage.getItem("ryl_result_records")||"{}")}
 
 function buildConnectedQueue(){
- const patients=readPatients(), invoices=readInvoices(), saved=readResults(), q=[];
+ const live=(apiOnline && window.rayyanLiveSnapshot)||null;
+ const patients=live?live.patients:readPatients(), invoices=live?live.invoices:readInvoices(), saved=readResults(), q=[];
  // Every registered patient is visible. Tests come from saved invoices.
  patients.forEach(p=>{
    const invs=invoices.filter(x=>x.mr===p.mr);
@@ -1746,6 +1747,7 @@ function rayyanResultCenterBadge(r){
 }
 function statusInfo(s){return s==="approved"?["green","Approved"]:s==="saved"?["yellow","Saved"]:["red","Pending"]}
 function testStatus(t){
+ if(apiOnline && t?.serverStatus)return t.serverStatus;
  const store=readResults();
  const keys=Object.keys(store).filter(k=>k===t.key||k.startsWith(t.key+"_"));
  const states=keys.map(k=>store[k]?.status).filter(Boolean);
@@ -2038,7 +2040,9 @@ function fullResultGraphHtml(t, params, saved){
  const rows=[];
  params.forEach((p,i)=>{
    if(!p || p[0]==="__SUBHEADING__") return;
-   const value=saved[t.key+"_"+i]?.result||"";
+   const matchingById=p[3]?Object.keys(saved).filter(k=>k.startsWith(t.key+"_")).map(k=>saved[k]).find(r=>r?.parameter_id&&String(r.parameter_id)===String(p[3])&&r?.source==="db"):null;
+   const indexRow=saved[t.key+"_"+i];
+   const value=(matchingById?.result??((!p[3] || String(indexRow?.parameter_id||"")===String(p[3]))?indexRow?.result:"")) || "";
    if(!String(value).trim()) return;
    const st=valueStatus(value,p[2]);
    const pos=graphPosition(value,p[2]);
@@ -2062,6 +2066,8 @@ async function preloadReportParameters(tests){
      console.warn("Report parameter preload failed:",t?.name,e);
    }
 
+   if(!params.length && apiOnline) throw new Error('Cannot print '+t.name+': database parameter list unavailable.');
+   if(!params.length && apiOnline) throw new Error("Database parameters missing for "+t.name);
    if(!params.length) params=getTemplate(t.name);
 
    rayyanReportParameterCache.set(String(t.key||t.id||t.name),params);
@@ -2132,7 +2138,9 @@ function reportSectionHtml(t){
      cbcDiffHeadingAdded=true;
    }
 
-   const value=saved[t.key+"_"+i]?.result||"";
+   const dbMatch=p[3]?Object.keys(saved).filter(k=>k.startsWith(t.key+"_")).map(k=>saved[k]).find(r=>r?.source==='db'&&String(r.parameter_id)===String(p[3])):null;
+   const indexRow=saved[t.key+"_"+i];
+   const value=(dbMatch?.result??((!p[3] || String(indexRow?.parameter_id||"")===String(p[3]))?indexRow?.result:""))||"";
    if(!String(value).trim()) return;
    const st=valueStatus(value,p[2]);
    const arrow=st==="High"?"↑":st==="Low"?"↓":"";
@@ -2365,7 +2373,7 @@ async function previewReport(){
  const tests=selectedPrintTests();
  if(!tests.length){document.getElementById("reportPreview").innerHTML=`<div class="notice">Please select at least one test to preview/print.</div>`;return;}
 
- await preloadReportParameters(tests);
+ try{await preloadReportParameters(tests)}catch(e){document.getElementById('reportPreview').innerHTML='<div class="notice">Report blocked: '+escapeHtml(e.message)+'</div>';return}
  buildPackedReportPages(tests);
  if(typeof window.rayyanPrepareSecureReportQR==='function'){
    if(!await window.rayyanPrepareSecureReportQR(tests))return;
@@ -3918,7 +3926,7 @@ async function openResultByKey(encoded){
  await v55RenderTabs();await v55OpenTest(0);
 }
 function v55CloseResult(){document.getElementById('v55ResultWorkspace').classList.remove('open');document.body.style.overflow='';activeRecord=null;renderResultQueue()}
-async function v55GetParams(t){if(v55ParamsCache[t.key])return v55ParamsCache[t.key];let p=await getDatabaseParameters(t.id);if(!p.length)p=getTemplate(t.name);return v55ParamsCache[t.key]=p}
+async function v55GetParams(t){if(v55ParamsCache[t.key])return v55ParamsCache[t.key];if(apiOnline&&!t.id)throw new Error("Invoice test has no database Test Master ID: "+t.name);let p=await getDatabaseParameters(t.id);if(apiOnline&&!p.length)throw new Error("Database parameters missing for "+t.name+"; report blocked to prevent incorrect values.");if(!p.length)p=getTemplate(t.name);return v55ParamsCache[t.key]=p}
 async function v55RenderTabs(){const box=document.getElementById('v55TestTabs');if(!activeRecord||!activeRecord.tests.length){box.innerHTML='<span class="muted">No tests in invoice.</span>';return}box.innerHTML=activeRecord.tests.map((t,i)=>{const st=v55StatusFor(t);return `<button class="v55-test-tab ${i===v55TestIndex?'active':''}" onclick="v55OpenTest(${i})"><i class="v55-dot ${st.c}"></i>${escapeHtml(t.name)} · ${st.label}</button>`}).join('')}
 async function v55OpenTest(i){if(!activeRecord||!activeRecord.tests.length)return;v55TestIndex=Math.max(0,Math.min(i,activeRecord.tests.length-1));const t=activeRecord.tests[v55TestIndex],params=await v55GetParams(t),saved=readResults(),st=v55StatusFor(t);await v55RenderTabs();document.getElementById('v55TestName').textContent=t.name;document.getElementById('v55TestMeta').textContent=`Test ${v55TestIndex+1} of ${activeRecord.tests.length} • ${params.length} parameter${params.length===1?'':'s'}`;document.getElementById('v55CurrentStatus').innerHTML=`<span class="status-pill"><i class="dot ${st.c}"></i>${st.label}</span>`;document.getElementById('v55ResultBody').innerHTML=params.map((p,k)=>{if(p[0]==='__SUBHEADING__')return `<tr class="v57-diff-entry"><td colspan="4">DIFFERENTIAL LEUKOCYTES COUNT:</td></tr>`;const cbcDiffHeading=/^cbc\b/i.test(String(t.name||''))&&/^neutrophils$/i.test(String(p[0]||''))?`<tr class="v57-diff-entry"><td colspan="4">DIFFERENTIAL LEUKOCYTES COUNT:</td></tr>`:'';const sk=t.key+'_'+k,old=saved[sk]?.result||'',f=resultFlag(old,p[2]||'');return `${cbcDiffHeading}<tr><td><b>${escapeHtml(p[0])}</b></td><td>${escapeHtml(p[1]||'—')}</td><td>${escapeHtml(p[2]||'—')}</td><td><div class="v56-result-wrap"><span class="v56-range-arrow ${f==='H'?'high':f==='L'?'low':''}">${f==='H'?'↑':f==='L'?'↓':''}</span><input class="v55-entry" data-key="${escapeHtml(sk)}" data-param="${escapeHtml(p[0])}" data-parameter-id="${escapeHtml(p[3]||'')}" data-ref="${escapeHtml(p[2]||'')}" value="${escapeHtml(old)}" oninput="v55Flag(this)" onkeydown="v55Enter(event,this)"></div></td></tr>`}).join('');document.getElementById('v55Remarks').value=saved[t.key+'__remarks']?.result||'';document.getElementById('v55Status').textContent='';setTimeout(()=>{v140CbcDiffTotal();document.querySelector('#v55ResultBody .v55-entry')?.focus()},50)}
 function v140CbcDiffTotal(){
@@ -9812,6 +9820,7 @@ body.rayyan-auth-ready #rayyanSessionBar{display:flex}
       .filter(x=>String(x.rec?.result??'').trim()!=='');
   }
   async function migrateLegacyTestIfSafe(record,t,dbRows,store){
+    if(window.rayyanLiveSnapshot)return false; // Never upload another browser's stale local values into live invoices.
     if(dbRows.length || isCutover(t.key))return false;
     const legacy=legacyRowsForTest(store,t.key);
     const remarks=String(store[t.key+'__remarks']?.result||'').trim();
@@ -9877,7 +9886,7 @@ body.rayyan-auth-ready #rayyanSessionBar{display:flex}
       const dbRows=rows.filter(r=>String(r.test_id)===String(t.id));
 
       /* Database always wins once rows exist. A separate v137 backup preserves pre-migration legacy values. */
-      if(dbRows.length || isCutover(t.key)) clearTestCache(store,t.key,true);
+      if(apiOnline || dbRows.length || isCutover(t.key)) clearTestCache(store,t.key,true);
       if(dbRows.length) markCutover(t.key);
 
       const byId=new Map(dbRows.map(r=>[String(r.parameter_id),r]));
@@ -10076,7 +10085,7 @@ body.rayyan-auth-ready #rayyanSessionBar{display:flex}
         return;
       }
 
-      await putTest(t,'saved',results,document.getElementById('v55Remarks')?.value||'');applyStatusToCache(t,'saved');
+      await putTest(t,'saved',results,document.getElementById('v55Remarks')?.value||'');t.serverStatus='saved';applyStatusToCache(t,'saved');
       renderResultQueue();
       const last=v55TestIndex>=activeRecord.tests.length-1;
       setStatus(last?'🟡 Saved to database. All tests reached; returning to first test.':'🟡 Saved to database. Opening next test…');
@@ -10098,7 +10107,7 @@ body.rayyan-auth-ready #rayyanSessionBar{display:flex}
         return;
       }
 
-      await putTest(t,'approved',results,document.getElementById('v55Remarks')?.value||'');applyStatusToCache(t,'approved');
+      await putTest(t,'approved',results,document.getElementById('v55Remarks')?.value||'');t.serverStatus='approved';applyStatusToCache(t,'approved');
       renderResultQueue();await v55OpenTest(v55TestIndex);setStatus('🟢 Current test approved in database.');
     }catch(e){console.error(e);setStatus('❌ Approval not saved to database: '+errorText(e))}
   };
@@ -11938,6 +11947,9 @@ body.rayyan-auth-ready #rayyanSessionBar{display:flex}
  const today=()=>{let d=new Date();return new Date(d-d.getTimezoneOffset()*60000).toISOString().slice(0,10)};
  function dates(a,b){if($(a)&&!$(a).value)$(a).value=today();if($(b)&&!$(b).value)$(b).value=today()}
  function printDoc(title,body){const w=window.open('','_blank','width=900,height=700');if(!w)return alert('Please allow pop-ups for printing.');w.document.write(`<!doctype html><html><head><title>${esc(title)}</title><style>body{font-family:Arial,sans-serif;color:#111;padding:28px}h1{margin:0;text-align:center;font-size:26px}h2{text-align:center;font-size:18px;margin:5px 0 20px}.meta{display:flex;justify-content:space-between;border-top:2px solid #111;border-bottom:1px solid #777;padding:8px 0;margin-bottom:15px}table{width:100%;border-collapse:collapse;font-size:12px}th,td{border:1px solid #bbb;padding:7px;text-align:left}th{background:#eef6f8}.foot{margin-top:18px;border-top:1px solid #777;padding-top:6px;font-size:9px;text-align:center}.doctor-print-head{text-align:center;border-bottom:1.5px solid #111;padding:0 0 5px;margin:0 0 4px}.doctor-print-lab{font-size:18px;font-weight:800;letter-spacing:.5px}.doctor-print-reg{font-size:7px;margin-top:1px}.doctor-print-title{font-size:9px;font-weight:800;letter-spacing:.8px;margin-top:2px}.doctor-print-meta{font-size:7.5px;padding:3px 0;margin:3px 0 5px;border-bottom:1px solid #888}.doctor-detail-table{font-size:8.25px!important;border-collapse:collapse!important}.doctor-detail-table th{font-size:7.75px!important;padding:3px!important;border:0!important;border-bottom:1.5px solid #555!important;background:transparent!important}.doctor-detail-table td{padding:2.75px 3px!important;line-height:1.16!important;border:0!important;border-bottom:1px solid #ddd!important;vertical-align:top!important}.doctor-detail-table .doctor-patient-start td{border-top:1.5px solid #777!important}.doctor-detail-table th:nth-child(n+4),.doctor-detail-table td:nth-child(n+4){text-align:right!important;white-space:nowrap}.doctor-print-total{text-align:right;border-top:1.5px solid #111;margin-top:5px;padding-top:4px;font-size:8.5px}@page{size:A4 portrait;margin:9mm}</style></head><body><h1>RAYYAN LAB</h1><h2>${esc(title)}</h2><div class="meta"><span>Registration R-59592</span><span>Printed: ${new Date().toLocaleString()}</span></div>${body}<div class="foot">Computer generated accounting document • RAYYAN LAB LIMS</div><script>window.onload=()=>setTimeout(()=>window.print(),250)<\/script>
+
+
+
 </body></html>`);w.document.close()}
  window.printAccountingSummary=()=>{const rows=$('accCenterRows')?.closest('table')?.outerHTML||'';printDoc('Accounting Summary',`<p><b>Period:</b> ${esc($('accFrom')?.value)} to ${esc($('accTo')?.value)}</p><table><tr><th>Gross</th><th>Discount</th><th>Net</th><th>Collected</th><th>Due</th><th>Invoices</th></tr><tr><td>${esc($('accGross')?.textContent)}</td><td>${esc($('accDiscount')?.textContent)}</td><td>${esc($('accNet')?.textContent)}</td><td>${esc($('accPaid')?.textContent)}</td><td>${esc($('accDue')?.textContent)}</td><td>${esc($('accInvoices')?.textContent)}</td></tr></table><h3>Center-wise Billing</h3>${rows}`)};
  window.loadExpenses=async()=>{dates('expFrom','expTo');if($('expDate')&&!$('expDate').value)$('expDate').value=today();try{const d=await apiRequest('/api/accounting/expenses?from='+encodeURIComponent($('expFrom').value)+'&to='+encodeURIComponent($('expTo').value));$('expenseRows').innerHTML=d.rows.length?d.rows.map(r=>`<tr><td><b>${esc(r.voucher_no)}</b></td><td>${esc(r.expense_date)}</td><td>${esc(r.category)}</td><td>${esc(r.payee||'—')}</td><td>${esc(r.description||'—')}</td><td>${esc(r.payment_mode)}</td><td>${money(r.amount)}</td><td><button class="btn light" onclick='printExpense(${JSON.stringify(r)})'>🖨 Print</button></td></tr>`).join(''):'<tr><td colspan="8" class="muted">No expenses found.</td></tr>'}catch(e){alert(e.message)}};
@@ -12127,7 +12139,9 @@ function printProReport(key){const d=proReportData[key];if(!d)return alert('Plea
     const rows=[];
     (params||[]).forEach((p,i)=>{
       if(!p || p[0]==='__SUBHEADING__' || !numericInterval(p[2]))return;
-      const value=saved[t.key+'_'+i]?.result||'';
+      const match=p[3]?Object.keys(saved).filter(k=>k.startsWith(t.key+'_')).map(k=>saved[k]).find(r=>r?.source==='db' && String(r?.parameter_id||'')===String(p[3])):null;
+      const indexed=saved[t.key+'_'+i];
+      const value=String(match?.result??((!p[3] || (indexed?.source==='db' && String(indexed?.parameter_id||'')===String(p[3])))?indexed?.result:'')??'');
       if(!String(value).trim() || !Number.isFinite(Number(value)))return;
       const st=valueStatus(value,p[2]);
       const pos=graphPosition(value,p[2]);
@@ -12249,6 +12263,129 @@ function printProReport(key){const d=proReportData[key];if(!d)return alert('Plea
   }
   function init(){restore();$('rayyanSavePrintSettings')?.addEventListener('click',save);}
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init,{once:true});else init();
+})();
+</script>
+<script id="rayyan-sync-cbc-integrity-20261018">
+/* DB-authoritative Results Center cache. Server controls center visibility. */
+(function(){
+  let busy=null;
+    async function sync(){
+    if(!apiOnline)throw new Error('Database offline: live Results Center unavailable');
+    if(busy)return busy;
+    busy=(async()=>{
+      window.rayyanLiveSnapshot=null; // Fail closed: never show a stale cross-device snapshot.
+      const records=[];
+      for(let offset=0;offset<10000;offset+=100){
+        const response=await apiRequest('/api/results-center/snapshot?'+new URLSearchParams({limit:'100',offset:String(offset)}));
+        if(!response?.ok||!Array.isArray(response.rows))throw new Error('Invalid Results Center snapshot');
+        records.push(...response.rows);
+        if(!response.has_more)break;
+        if(offset>=9900)throw new Error('Results Center limit reached; use database search');
+      }
+      const patients=new Map(), invoices=[];
+      for(const r of records){
+        const mr=String(r.mr_number||'');
+        if(!mr)continue;
+        patients.set(mr.toLowerCase(),{
+          mr,name:r.patient_name||'',father:r.father_husband||'',age:r.age||'',
+          gender:r.gender||'',phone:r.phone||'',cnic:r.cnic||'',doctor:r.ref_by||'',
+          regLocation:r.registration_location||'',regDate:r.registration_at||'',
+          createdAt:r.registration_at||r.created_at||''
+        });
+        invoices.push({
+          invoiceNo:r.invoice_no,mr,patient:r.patient_name||'',doctor:r.ref_by||'',
+          items:(r.items||[]).map(t=>({id:t.id,code:t.code,name:t.name,
+            rate:Number(t.rate)||0,discountPercent:Number(t.discount_percent)||0,
+            discountAmount:Number(t.discount_amount)||0,net:Number(t.net_amount)||0,
+            serverStatus:t.status,invoiceTestId:t.invoice_test_id})),
+          gross:Number(r.gross_amount)||0,discount:Number(r.discount_amount)||0,
+          net:Number(r.net_amount)||0,paid:Number(r.paid_amount)||0,
+          due:Number(r.due_amount)||0,createdAt:r.created_at
+        });
+      }
+      // Include registration-only patients without trusting device-local storage.
+      for(let offset=0;offset<10000;offset+=100){
+        const response=await apiRequest('/api/results-center/uninvoiced?'+new URLSearchParams({limit:'100',offset:String(offset)}));
+        if(!response?.ok||!Array.isArray(response.rows))throw new Error('Invalid uninvoiced patient snapshot');
+        for(const r of response.rows){
+          const mr=String(r.mr_number||'');if(!mr)continue;
+          patients.set(mr.toLowerCase(),{mr,name:r.patient_name||'',father:r.father_husband||'',
+            age:r.age||'',gender:r.gender||'',phone:r.phone||'',cnic:r.cnic||'',
+            doctor:r.ref_by||'',regLocation:r.registration_location||'',
+            regDate:r.registration_at||'',createdAt:r.registration_at||''});
+        }
+        if(!response.has_more)break;
+        if(offset>=9900)throw new Error('Uninvoiced patient limit reached; use database search');
+      }
+      // Keep local cache only for legacy non-live workflows; live Results Center
+      // reads the authoritative snapshot below, not this browser's stale invoices.
+      window.rayyanLiveSnapshot={patients:[...patients.values()],invoices};
+      if(typeof v133ApplyPatientScope==='function')
+        v133ApplyPatientScope([...patients.values()].map(p=>({mr_number:p.mr})));
+      return records.length;
+    })();
+    try{return await busy}finally{busy=null}
+  }
+  window.rayyanSyncResultsCenter=sync;
+  const originalQueue=window.buildConnectedQueue;
+  window.buildConnectedQueue=function(){
+    if(apiOnline){
+      const snapshot=window.rayyanLiveSnapshot;
+      if(!snapshot){window.connectedQueue=[];return []}
+      try{
+        const q=originalQueue();
+        // Existing queue logic derives status from local records. Replace it with
+        // database status, and do not rely on browser-specific cached results.
+        for(const record of q){
+          const inv=snapshot.invoices.find(x=>x.invoiceNo===record.invoiceNo);
+          if(!inv)continue;
+          record.tests.forEach((t,i)=>{
+            const item=inv.items[i];
+            t.serverStatus=item?.serverStatus||'pending';
+            t.code=item?.code||'';
+            t.id=item?.id||t.id;
+          });
+          const states=record.tests.map(t=>t.serverStatus);
+          record.status=states.length&&states.every(x=>x==='approved')?'approved':states.some(x=>x==='approved'||x==='saved')?'saved':'pending';
+        }
+        return q;
+      }finally{}
+    }
+    return originalQueue();
+  };
+  // Ensure a live refresh before opening results from another computer.
+  const oldOpen=window.openResultByKey;
+  window.openResultByKey=async function(encoded){
+    if(apiOnline){
+      try{await sync()}catch(e){alert('Results Center synchronization failed: '+e.message);return}
+    }
+    return oldOpen.apply(this,arguments);
+  };
+  const oldPage=window.page;
+  window.page=function(id,...args){
+    const out=oldPage.apply(this,[id,...args]);
+    if(id==='reports' && apiOnline){
+      sync().then(()=>{buildConnectedQueue();renderResultQueue()})
+        .catch(err=>{console.error('Live results refresh failed',err);alert('Results Center refresh failed: '+err.message)});
+    }
+    return out;
+  };
+  const oldViewer=window.rayyanViewApprovedReportByKey;
+  window.rayyanViewApprovedReportByKey=async function(){
+    if(apiOnline){try{await sync()}catch(e){alert('Report synchronization failed: '+e.message);return}}
+    return oldViewer.apply(this,arguments);
+  };
+  document.addEventListener('click',e=>{
+    if(!e.target.closest('[data-page="reports"]'))return;
+    setTimeout(async()=>{
+      try{await sync();buildConnectedQueue();renderResultQueue()}
+      catch(err){console.error(err);alert('Live Results Center unavailable: '+err.message)}
+    },150);
+  });
+  window.addEventListener('pageshow',()=>{
+    if(!apiOnline)return;
+    sync().then(()=>{if(typeof renderResultQueue==='function'){buildConnectedQueue();renderResultQueue()}}).catch(console.warn);
+  });
 })();
 </script>
 </body>
