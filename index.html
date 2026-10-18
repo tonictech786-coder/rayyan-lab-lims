@@ -4438,7 +4438,7 @@ document.addEventListener('DOMContentLoaded',()=>{refreshDoctorSuggestions();ren
  // 2) Graceful offline state; do not erase browser patient records when backend is unavailable.
  async function v67Health(){
    try{
-     const r=await fetch('http://localhost:3000/api/health',{cache:'no-store'});
+     const r=await fetch(API_BASE+'/api/health',{cache:'no-store'});
      if(!r.ok)throw 0;
      $('v67OfflineNotice').style.display='none';
    }catch(e){
