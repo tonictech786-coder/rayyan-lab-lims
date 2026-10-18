@@ -1423,7 +1423,32 @@ function setInvoiceRowFromItem(it){
  tr.querySelector(".test-type").addEventListener("change",calc);
  tr.querySelector(".item-discount-input").addEventListener("input",calc);
 }
-function loadSavedInvoice(ref){
+async function loadSavedInvoice(ref){
+ // Online mode: authoritative, center-scoped invoice lookup (never silently use another browser's cache).
+ if(apiOnline){
+   const query=String(ref||'').trim();
+   if(!query){showExistingStatus('Please enter MR Number or Invoice Number.','error');return}
+   showExistingStatus('Loading invoice from database...','');
+   try{
+     const response=await apiRequest('/api/results-center/snapshot?'+new URLSearchParams({q:query,limit:'100'}));
+     const rows=Array.isArray(response?.rows)?response.rows:[];
+     const exact=rows.filter(x=>String(x.invoice_no||'').toLowerCase()===query.toLowerCase());
+     const byMr=rows.filter(x=>String(x.mr_number||'').toLowerCase()===query.toLowerCase());
+     const db=exact[0]||byMr[0];
+     if(!db){showExistingStatus('Invoice not found in database or not accessible to this account.','error');return}
+     const patient={mr:db.mr_number,name:db.patient_name||'',father:db.father_husband||'',age:db.age||'',gender:db.gender||'',phone:db.phone||'',cnic:db.cnic||'',doctor:db.ref_by||'',regLocation:db.registration_location||'Head Office',regDate:db.registration_at||db.created_at||todayDate()};
+     const invoice={invoiceNo:db.invoice_no,mr:db.mr_number,patient:db.patient_name||'',doctor:db.ref_by||'',items:(db.items||[]).map(it=>({id:it.id,name:it.name,rate:Number(it.rate)||0,type:it.category||'Routine',discountPercent:it.discount_percent??0})),gross:Number(db.gross_amount)||0,discount:Number(db.discount_amount)||0,net:Number(db.net_amount)||0,paid:Number(db.paid_amount)||0,discountPercent:Number(db.discount_percent)||0,routineDiscountPercent:0,specialDiscountPercent:0};
+     // Preserve the established editor's workflow, but seed it with DB data only after a successful read.
+     const pi=patients.findIndex(x=>String(x.mr).toLowerCase()===String(patient.mr).toLowerCase());
+     if(pi>=0)patients[pi]=patient;else patients.push(patient);
+     const cache=JSON.parse(localStorage.getItem('ryl_invoices')||'[]');
+     const ii=cache.findIndex(x=>x.invoiceNo===invoice.invoiceNo);
+     if(ii>=0)cache[ii]=invoice;else cache.push(invoice);
+     localStorage.setItem('ryl_invoices',JSON.stringify(cache));
+     // DB lookup is complete; proceed with the original editor population.
+     return populateSavedInvoice(invoice,patient);
+   }catch(e){console.error('Existing invoice database lookup failed',e);showExistingStatus('Database invoice lookup failed: '+(e.message||String(e)),'error');return}
+ }
  const q=(ref||"").trim().toLowerCase();
  if(!q){showExistingStatus("Please enter MR Number or Invoice Number.","error");return}
  const invoices=JSON.parse(localStorage.getItem("ryl_invoices")||"[]");
@@ -1432,6 +1457,9 @@ function loadSavedInvoice(ref){
  if(!inv){showExistingStatus("Invoice not found. Please check MR / Invoice Number.","error");return}
  const p=patients.find(x=>x.mr===inv.mr);
  if(!p){showExistingStatus("Patient record for this invoice was not found.","error");return}
+ return populateSavedInvoice(inv,p);
+}
+function populateSavedInvoice(inv,p){
  editingExistingInvoice=true; editingInvoiceOriginal=JSON.parse(JSON.stringify(inv));
  document.getElementById("mr").value=p.mr;
  document.getElementById("patientName").value=p.name||"";
@@ -8309,7 +8337,7 @@ new MutationObserver(v104Launcher).observe(document.body,{childList:true,subtree
   const mk=(label,opts)=>{
    const tr=document.createElement('tr');tr.className='v106-extra-row';
    const key='v106_'+label.replace(/\W+/g,'_').toLowerCase();
-   const saved=(()=>{try{return JSON.parse(localStorage.getItem('rayyan_v106_xm__'+(activeRecord?.mr||activeRecord?.patientData?.mr||'')+'__'+label)||'null')||''}catch(e){return ''}})();
+   const saved=(()=>{try{return JSON.parse(localStorage.getItem('rayyan_v106_xm__'+(activeRecord?.invoiceNo||'')+'__'+label)||'null')||''}catch(e){return ''}})();
    let input=opts?`<select class="v106-extra" data-label="${label}"><option value="">Select...</option>${opts.split(' / ').map(x=>`<option ${saved===x?'selected':''}>${x}</option>`).join('')}</select>`:`<input class="v106-extra" data-label="${label}" value="${String(saved).replace(/"/g,'&quot;')}">`;
    tr.innerHTML=`<td><b>${label}</b></td><td>—</td><td>${opts||'Enter value'}</td><td>${input}</td>`;
    return tr;
@@ -8318,8 +8346,8 @@ new MutationObserver(v104Launcher).observe(document.body,{childList:true,subtree
   fields.forEach(f=>{const tr=mk(...f);last.insertAdjacentElement('afterend',tr);last=tr});
   body.querySelectorAll('.v106-extra').forEach(el=>el.addEventListener('change',save));
  }
- function save(e){const el=e.target,label=el.dataset.label,mr=activeRecord?.mr||activeRecord?.patientData?.mr||'';localStorage.setItem('rayyan_v106_xm__'+mr+'__'+label,JSON.stringify(el.value||''))}
- function val(label){try{const mr=activeRecord?.mr||activeRecord?.patientData?.mr||'';return JSON.parse(localStorage.getItem('rayyan_v106_xm__'+mr+'__'+label)||'null')||''}catch(e){return ''}}
+ function save(e){const el=e.target,label=el.dataset.label,mr=activeRecord?.mr||activeRecord?.patientData?.mr||'';localStorage.setItem('rayyan_v106_xm__'+(activeRecord?.invoiceNo||'')+'__'+label,JSON.stringify(el.value||''))}
+ function val(label){try{const mr=activeRecord?.mr||activeRecord?.patientData?.mr||'';return JSON.parse(localStorage.getItem('rayyan_v106_xm__'+(activeRecord?.invoiceNo||'')+'__'+label)||'null')||''}catch(e){return ''}}
  const o=window.v55OpenTest;if(typeof o==='function')window.v55OpenTest=async function(i){const r=await o(i);setTimeout(add,20);return r};
  new MutationObserver(()=>setTimeout(add,20)).observe(document.body,{childList:true,subtree:true});
  window.v106XMExtra={add,val};
@@ -9903,6 +9931,17 @@ body.rayyan-auth-ready #rayyanSessionBar{display:flex}
         else delete store[t.key+'__remarks'];
       }
     }
+    // Crossmatch demographics and TTI are invoice-scoped database metadata.
+    if((record.tests||[]).some(t=>/^Blood Transfusion Crossmatch$/i.test(String(t.name||'')))){
+      const donors=await apiRequest('/api/results/'+encodeURIComponent(record.invoiceNo)+'/crossmatch-donors');
+      const meta=(donors?.donors||[]).find(x=>x.crossmatch_donor_details)?.crossmatch_donor_details;
+      const labels=['Donor Name / ID','Donor Age','Donor Gender','Donor Date of Collection','HBsAg','Anti-HCV','HIV 1 & 2','VDRL'];
+      for(const label of labels){
+        const key='rayyan_v106_xm__'+record.invoiceNo+'__'+label;
+        // Never substitute old MR-scoped data for a different invoice.
+        localStorage.setItem(key,JSON.stringify(String(meta?.[label]||'')));
+      }
+    }
     writeStore(store);
   }
 
@@ -10004,7 +10043,10 @@ body.rayyan-auth-ready #rayyanSessionBar{display:flex}
     if(!t?.id)await resolveTestId(t);
     if(!activeRecord?.invoiceNo || !t?.id)throw new Error(`Database test mapping missing for ${t?.name||'this test'}.`);
     const response=await apiRequest(`/api/results/${encodeURIComponent(activeRecord.invoiceNo)}/tests/${encodeURIComponent(t.id)}`,{
-      method:'PUT',body:JSON.stringify({status,results,remarks:String(remarks??'').trim(),reperform:options.reperform===true})
+      method:'PUT',body:JSON.stringify({status,results,remarks:String(remarks??'').trim(),reperform:options.reperform===true,
+        ...(/^Blood Transfusion Crossmatch$/i.test(String(t.name||'')) ? {crossmatchDonorDetails:Object.fromEntries(
+          ['Donor Name / ID','Donor Age','Donor Gender','Donor Date of Collection','HBsAg','Anti-HCV','HIV 1 & 2','VDRL']
+          .map(label=>[label,String(document.querySelector('#v55ResultBody .v106-extra[data-label="'+label+'"]')?.value ?? window.v106XMExtra?.val(label) ?? '')]))} : {})})
     });
     if(response?.ok!==true || response?.verified!==true || response?.status!==status ||
        Number(response?.saved_results)!==results.length){
@@ -13254,13 +13296,14 @@ function printProReport(key){const d=proReportData[key];if(!d)return alert('Plea
       const rows=Array.isArray(response)?response:response?.results;
       if(!Array.isArray(rows))throw new Error('Invalid database results response.');
       const cache=readResults();
-      for(const test of tests){
+      const paramsByTest=await Promise.all(tests.map(test=>v55GetParams(test)));
+      for(const [test,testIndex] of tests.entries()){
         const same=rows.filter(r=>String(r.test_id)===String(test.id));
         const invoiceIds=new Set(same.map(r=>String(r.invoice_test_id)));
         if(!same.length||invoiceIds.size!==1)throw new Error('Missing or ambiguous database results: '+test.name);
         if(same.some(r=>String(r.status).toLowerCase()!=='approved'||!r.approved_at))
           throw new Error('Database approval incomplete: '+test.name);
-        const params=await v55GetParams(test);
+        const params=paramsByTest[testIndex];
         const indexById=new Map(params.map((p,i)=>[String(p[3]),i]));
         for(const row of same){
           const value=String(row.result_value??'').trim();
