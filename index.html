@@ -1132,7 +1132,7 @@ Paid: <input id="paid" min="0" style="width:120px;padding:7px" type="number" val
 </div>
 <div class="actions" style="margin-top:14px"><button class="btn light" onclick="closeParameterEditor()">Cancel</button><button class="primary btn" onclick="saveParameter()">💾 Save Parameter</button></div>
 <div id="parameterEditorStatus" class="muted" style="margin-top:8px"></div></div></div>
-<section class="page" id="doctors"><h1>Doctor Management</h1>
+<section class="page" id="doctors"><h1>Doctor Management</h1><div id="rayyanDoctorPortalAdmin" style="padding:15px;margin:12px 0;background:#f0f7fb;border-left:4px solid #15608c;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap"><div><b>Doctor Portal Accounts</b><div style="font-size:12px">Manage secure, backend-linked doctor logins. Existing referral records are not changed.</div></div><button class="btn primary" type="button" onclick="rayyanDoctorAdmin.open()">Manage Doctor Logins</button></div>
 <div class="card"><div class="notice">Add referring doctors here. Saved doctors are available directly in Patient Registration → Ref by.</div>
 <div class="grid" style="margin-top:14px">
 <div class="field"><label>Doctor Name *</label><input id="docName" placeholder="e.g. Dr. Ahmed Khan"></div>
@@ -9196,6 +9196,7 @@ Borderline / Equivocal: follow the validated kit/SOP for repeat or confirmatory 
   ]);
   backendUsers=(ur.users||[]).map(normUser);
   backendCenters=(cr.centers||[]).map(normCenter);
+  if(!Array.isArray(cr.centers)) throw new Error("Collection Centers API returned an invalid list.");
   backendRoles=Array.isArray(rr)?rr:[];
  }
  const PERMS=[
@@ -9281,7 +9282,7 @@ Borderline / Equivocal: follow the validated kit/SOP for repeat or confirmatory 
   const rs=roles(), cs=centers();
   $("v125Role").innerHTML=rs.map(r=>`<option>${esc(r.name)}</option>`).join("");
   $("v125RolePick").innerHTML=rs.map(r=>`<option>${esc(r.name)}</option>`).join("");
-  $("v125Center").innerHTML='<option value="">Main Lab / Not restricted</option>'+cs.filter(c=>c.status==="Active").map(c=>`<option value="${esc(c.id)}">${esc(c.code)} — ${esc(c.name)}</option>`).join("")
+  $("v125Center").innerHTML='<option value="">Main Lab / Not restricted</option>'+cs.map(c=>`<option value="${esc(c.id)}" ${c.status!=="Active"?"disabled":""}>${esc(c.code)} — ${esc(c.name)}${c.status!=="Active"?" (Inactive)":""}</option>`).join("")
  }
  function resetUser(){
   if(!$("v125Uid"))return;
@@ -9294,6 +9295,7 @@ Borderline / Equivocal: follow the validated kit/SOP for repeat or confirmatory 
   const id=$("v125Uid").value, un=$("v125Username").value.trim().toLowerCase(), password=$("v125Password").value;
   if(!id && !/^[a-z0-9._-]{3,40}$/.test(un)){alert("Username: use 3–40 letters, numbers, dot, underscore or hyphen.");return false}
   if(!id && password.length<8){alert("Password must be at least 8 characters.");return false}
+  if($("v125Role").value==="Collection Center User" && !$("v125Center").value){alert("Assign an active collection center before saving this user.");return false}
   const payload={fullName:$("v125FullName").value.trim(),role:$("v125Role").value,phone:$("v125Phone").value.trim(),centerId:$("v125Center").value||null,active:$("v125Status").value==="Active"};
   try{
    if(id){
@@ -12025,6 +12027,8 @@ body.rayyan-auth-ready #rayyanSessionBar{display:flex}
 
 
 
+
+
 </body></html>`);w.document.close()}
  window.printAccountingSummary=()=>{const rows=$('accCenterRows')?.closest('table')?.outerHTML||'';printDoc('Accounting Summary',`<p><b>Period:</b> ${esc($('accFrom')?.value)} to ${esc($('accTo')?.value)}</p><table><tr><th>Gross</th><th>Discount</th><th>Net</th><th>Collected</th><th>Due</th><th>Invoices</th></tr><tr><td>${esc($('accGross')?.textContent)}</td><td>${esc($('accDiscount')?.textContent)}</td><td>${esc($('accNet')?.textContent)}</td><td>${esc($('accPaid')?.textContent)}</td><td>${esc($('accDue')?.textContent)}</td><td>${esc($('accInvoices')?.textContent)}</td></tr></table><h3>Center-wise Billing</h3>${rows}`)};
  window.loadExpenses=async()=>{dates('expFrom','expTo');if($('expDate')&&!$('expDate').value)$('expDate').value=today();try{const d=await apiRequest('/api/accounting/expenses?from='+encodeURIComponent($('expFrom').value)+'&to='+encodeURIComponent($('expTo').value));$('expenseRows').innerHTML=d.rows.length?d.rows.map(r=>`<tr><td><b>${esc(r.voucher_no)}</b></td><td>${esc(r.expense_date)}</td><td>${esc(r.category)}</td><td>${esc(r.payee||'—')}</td><td>${esc(r.description||'—')}</td><td>${esc(r.payment_mode)}</td><td>${money(r.amount)}</td><td><button class="btn light" onclick='printExpense(${JSON.stringify(r)})'>🖨 Print</button></td></tr>`).join(''):'<tr><td colspan="8" class="muted">No expenses found.</td></tr>'}catch(e){alert(e.message)}};
@@ -12461,6 +12465,26 @@ function printProReport(key){const d=proReportData[key];if(!d)return alert('Plea
     if(!apiOnline)return;
     sync().then(()=>{if(typeof renderResultQueue==='function'){buildConnectedQueue();renderResultQueue()}}).catch(console.warn);
   });
+})();
+</script>
+<script id="rayyan-doctor-admin-restore-20261018">
+(function(){
+ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+ let doctors=[];
+ function el(id){return document.getElementById(id)}
+ function build(){if(el('ryDoctorAdminModal'))return;
+  const m=document.createElement('div');m.id='ryDoctorAdminModal';m.style.cssText='position:fixed;inset:0;z-index:15000;background:#001b2a99;display:none;align-items:center;justify-content:center;padding:16px';
+  m.innerHTML="<div style=\"width:min(960px,98vw);max-height:90vh;overflow:auto;background:white;color:#183047;padding:22px;border-radius:14px\"><div style=\"display:flex;justify-content:space-between;align-items:center\"><h2>Doctor Portal Accounts</h2><button type=\"button\" onclick=\"rayyanDoctorAdmin.close()\">Close</button></div><p style=\"font-size:12px\">Admin only. Select an existing backend doctor; local referral entries may require linking. Never create duplicate doctors.</p><p id=\"ryDocStatus\" role=\"status\"></p><div style=\"display:grid;grid-template-columns:1fr 1fr;gap:12px\"><label>Backend doctor<select id=\"ryDocSelect\" style=\"width:100%\"></select></label><label>Portal username<input id=\"ryDocUsername\" autocomplete=\"off\" style=\"width:100%\"></label><label>New password (12+ characters)<input type=\"password\" id=\"ryDocPassword\" autocomplete=\"new-password\" style=\"width:100%\"></label></div><div style=\"margin:12px 0;display:flex;gap:8px\"><button type=\"button\" onclick=\"rayyanDoctorAdmin.create()\">Create Inactive Account</button><button type=\"button\" onclick=\"rayyanDoctorAdmin.refresh()\">Refresh List</button></div><div style=\"overflow-x:auto\"><table style=\"width:100%;text-align:left\"><thead><tr><th>Doctor</th><th>Doctor Code</th><th>Portal Username</th><th>Status</th><th>Action</th></tr></thead><tbody id=\"ryDocRows\"></tbody></table></div><p style=\"font-size:12px\">New accounts remain inactive until enabled. Passwords are never displayed.</p></div>";
+  document.body.appendChild(m);
+ }
+ function status(t){el('ryDocStatus').textContent=t}
+ async function refresh(){try{status('Loading backend doctors...');const d=await apiRequest('/api/admin/doctors');if(!d.ok||!Array.isArray(d.doctors))throw new Error('Invalid doctor list');doctors=d.doctors;el('ryDocSelect').innerHTML='<option value="">Select backend doctor</option>'+doctors.filter(x=>x.active&&!x.account_id).map(x=>`<option value="${Number(x.id)}">${esc(x.name)} — ${esc(x.doctor_code)}</option>`).join('');el('ryDocRows').innerHTML=doctors.map(x=>`<tr><td>${esc(x.name)}</td><td>${esc(x.doctor_code)}</td><td>${esc(x.username||'—')}</td><td>${x.account_id?(x.account_active?'Active':'Inactive'):'No account'}</td><td>${x.account_id?`<button type="button" onclick="rayyanDoctorAdmin.toggle(${Number(x.account_id)},${!x.account_active})">${x.account_active?'Disable':'Enable'}</button> <button type="button" onclick="rayyanDoctorAdmin.reset(${Number(x.account_id)})">Reset Password</button>`:'—'}</td></tr>`).join('')||'<tr><td colspan="5">No backend doctors found</td></tr>';status('Backend doctor list loaded.')}catch(e){status('Unable to load doctors: '+e.message)}}
+ async function open(){if(window.rayyanAuth?.getUser?.()?.role!=='Main Lab Admin'){alert('Admin access required');return}build();el('ryDoctorAdminModal').style.display='flex';await refresh()}
+ function close(){if(el('ryDoctorAdminModal'))el('ryDoctorAdminModal').style.display='none'}
+ async function create(){const doctorId=Number(el('ryDocSelect').value),username=el('ryDocUsername').value.trim(),password=el('ryDocPassword').value;if(!doctorId||username.length<3||password.length<12){status('Choose a backend doctor, username (3+), and password (12+).');return}try{await apiRequest('/api/doctor-portal/accounts',{method:'POST',body:JSON.stringify({doctorId,username,password})});el('ryDocPassword').value='';status('Account created inactive. Verify identity before enabling.');await refresh()}catch(e){status('Account creation failed: '+e.message)}}
+ async function toggle(id,active){if(active&&!confirm('Verify doctor identity before enabling this account. Continue?'))return;try{await apiRequest('/api/doctor-portal/accounts/'+id+'/active',{method:'PATCH',body:JSON.stringify({active})});await refresh()}catch(e){status('Unable to update account: '+e.message)}}
+ async function reset(id){const password=prompt('Enter a NEW password (12+ characters). Do not share it in chat.');if(password===null)return;if(password.length<12){status('Password must be at least 12 characters');return}try{await apiRequest('/api/doctor-portal/accounts/'+id+'/password',{method:'PATCH',body:JSON.stringify({password})});status('Password reset. Previous doctor sessions revoked.')}catch(e){status('Password reset failed: '+e.message)}}
+ window.rayyanDoctorAdmin={open,close,refresh,create,toggle,reset};
 })();
 </script>
 </body>
