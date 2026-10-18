@@ -9999,13 +9999,26 @@ body.rayyan-auth-ready #rayyanSessionBar{display:flex}
     );
   }
 
-  async function putTest(t,status,results,remarks=''){
+  async function putTest(t,status,results,remarks='',options={}){
     if(!apiOnline)throw new Error('Database is offline. Result was not committed.');
     if(!t?.id)await resolveTestId(t);
     if(!activeRecord?.invoiceNo || !t?.id)throw new Error(`Database test mapping missing for ${t?.name||'this test'}.`);
-    return apiRequest(`/api/results/${encodeURIComponent(activeRecord.invoiceNo)}/tests/${encodeURIComponent(t.id)}`,{
-      method:'PUT',body:JSON.stringify({status,results,remarks:String(remarks??'').trim()})
+    const response=await apiRequest(`/api/results/${encodeURIComponent(activeRecord.invoiceNo)}/tests/${encodeURIComponent(t.id)}`,{
+      method:'PUT',body:JSON.stringify({status,results,remarks:String(remarks??'').trim(),reperform:options.reperform===true})
     });
+    if(response?.ok!==true || response?.verified!==true || response?.status!==status ||
+       Number(response?.saved_results)!==results.length){
+      throw new Error('Database did not verify the result status. Refresh before continuing.');
+    }
+    if(status==='approved'){
+      const actual=await apiRequest(`/api/results?invoice_no=${encodeURIComponent(activeRecord.invoiceNo)}`);
+      const rows=(actual.results||[]).filter(r=>Number(r.test_id)===Number(t.id));
+      if(rows.length!==results.length || !rows.length || rows.some(r=>r.status!=='approved'||!r.approved_at||!r.approved_by)){
+        throw new Error('Approval could not be independently verified from database.');
+      }
+    }
+    t.serverStatus=results.length?status:'pending';
+    return response;
   }
   function cachedRemarks(t){
     const store=resultStore();
@@ -10263,7 +10276,7 @@ body.rayyan-auth-ready #rayyanSessionBar{display:flex}
     const t=activeRecord.tests[v55TestIndex];
     if(!confirm(`Reperform ${t.name}?\n\nSaved/approved results for this test will be cleared from the database and return to Pending.`))return;
     try{
-      await putTest(t,'saved',[],'');markCutover(t.key);
+      await putTest(t,'saved',[],'',{reperform:true});markCutover(t.key);
       const store=resultStore();clearTestCache(store,t.key,false);writeStore(store);
       renderResultQueue();await v55OpenTest(v55TestIndex);setStatus('🔴 Test cleared in database for reperform. Fresh result entry is ready.');
     }catch(e){console.error(e);setStatus('❌ Reperform failed: '+errorText(e))}
@@ -10274,9 +10287,16 @@ body.rayyan-auth-ready #rayyanSessionBar{display:flex}
 
     const t=activeRecord.tests[v55TestIndex];
 
-    /* Never downgrade an already-approved result just because
-       the user wants to Preview or Print it. */
-    if(testStatus(t)==='approved')return true;
+    // Server is authoritative: local cache may be stale across devices.
+    try{
+      if(!t?.id)await resolveTestId(t);
+      const actual=await apiRequest(`/api/results?invoice_no=${encodeURIComponent(activeRecord.invoiceNo)}`);
+      const rows=(actual.results||[]).filter(r=>Number(r.test_id)===Number(t.id));
+      if(rows.length && rows.every(r=>r.status==='approved' && r.approved_at && r.approved_by)){
+        t.serverStatus='approved';applyStatusToCache(t,'approved');return true;
+      }
+      t.serverStatus=rows.length?'saved':'pending';
+    }catch(e){setStatus('Cannot verify report status in database: '+errorText(e));return false;}
 
     const params=await v55GetParams(t);
     v55StoreCurrent('saved');
