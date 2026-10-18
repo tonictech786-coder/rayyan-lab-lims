@@ -13235,3 +13235,79 @@ function printProReport(key){const d=proReportData[key];if(!d)return alert('Plea
   font-size:8px!important;
 }
 </style>
+
+
+<!-- RAYYAN LAB 2026-10-18: DB-authoritative report preflight; does not alter report layout. -->
+<script id="rayyan-db-authoritative-report-preflight-20261018">
+(function(){
+  let inFlight=null;
+  async function preflight(tests){
+    if(typeof apiOnline==='undefined'||!apiOnline) return true; // Existing offline/local behavior.
+    if(!activeRecord?.invoiceNo || activeRecord.invoiceNo==='—')throw new Error('Saved invoice required.');
+    if(!window.rayyanResultsDbV135?.hydrateInvoiceResults)throw new Error('Database result loader unavailable.');
+    if(inFlight)await inFlight;
+    const invoice=String(activeRecord.invoiceNo);
+    const task=(async()=>{
+      // Do not mutate server data; force DB to win over old Chrome localStorage.
+      await window.rayyanResultsDbV135.hydrateInvoiceResults(activeRecord);
+      const response=await apiRequest('/api/results?'+new URLSearchParams({invoice_no:invoice}));
+      const rows=Array.isArray(response)?response:response?.results;
+      if(!Array.isArray(rows))throw new Error('Invalid database results response.');
+      const cache=readResults();
+      for(const test of tests){
+        const same=rows.filter(r=>String(r.test_id)===String(test.id));
+        const invoiceIds=new Set(same.map(r=>String(r.invoice_test_id)));
+        if(!same.length||invoiceIds.size!==1)throw new Error('Missing or ambiguous database results: '+test.name);
+        if(same.some(r=>String(r.status).toLowerCase()!=='approved'||!r.approved_at))
+          throw new Error('Database approval incomplete: '+test.name);
+        const params=await v55GetParams(test);
+        const indexById=new Map(params.map((p,i)=>[String(p[3]),i]));
+        for(const row of same){
+          const value=String(row.result_value??'').trim();
+          if(!value)continue;
+          const index=indexById.get(String(row.parameter_id));
+          if(index===undefined)throw new Error('Parameter mapping mismatch: '+test.name);
+          const local=cache[test.key+'_'+index];
+          if(!local||String(local.result??'').trim()!==value||String(local.parameter_id)!==String(row.parameter_id))
+            throw new Error('Browser/database result mismatch: '+test.name);
+        }
+      }
+      if(String(activeRecord?.invoiceNo)!==invoice)throw new Error('Invoice changed during database refresh.');
+      return true;
+    })();
+    inFlight=task;
+    try{return await task}finally{if(inFlight===task)inFlight=null;}
+  }
+  async function guarded(tests,invoke){
+    try{await preflight(tests);return await invoke()}
+    catch(error){console.error('RAYYAN report preflight blocked:',error);
+      alert('Report not printed: fresh database results could not be verified.\\n'+(error.message||String(error)));
+      return false;}
+  }
+  const oldPreview=window.commandPreviewPrint;
+  if(typeof oldPreview==='function')window.commandPreviewPrint=function(...args){
+    const tests=typeof commandSelectedTests==='function'?commandSelectedTests():[];
+    if(!tests.length)return oldPreview.apply(this,args);
+    return guarded(tests,()=>oldPreview.apply(this,args));
+  };
+  const oldPrint=window.commandPrint;
+  if(typeof oldPrint==='function')window.commandPrint=function(...args){
+    const tests=typeof commandSelectedTests==='function'?commandSelectedTests():[];
+    if(!tests.length)return oldPrint.apply(this,args);
+    return guarded(tests,()=>oldPrint.apply(this,args));
+  };
+  const oldDirect=window.printSelectedReports;
+  if(typeof oldDirect==='function')window.printSelectedReports=function(...args){
+    const tests=typeof selectedPrintTests==='function'?selectedPrintTests():[];
+    if(!tests.length)return oldDirect.apply(this,args);
+    return guarded(tests,()=>oldDirect.apply(this,args));
+  };
+  const oldPreviewReport=window.previewReport;
+  if(typeof oldPreviewReport==='function')window.previewReport=function(...args){
+    const tests=typeof selectedPrintTests==='function'?selectedPrintTests():[];
+    // The original preview sets up selection controls when none exist yet.
+    if(!tests.length)return oldPreviewReport.apply(this,args);
+    return guarded(tests,()=>oldPreviewReport.apply(this,args));
+  };
+})();
+</script>
