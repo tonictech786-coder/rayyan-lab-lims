@@ -171,7 +171,7 @@ function requirePermission(permissionKey) {
 // Saving requires result.entry; approving/finalizing requires result.approve.
 async function requireResultWritePermission(req,res,next){
   const status=String(req.body?.status||'saved').trim().toLowerCase();
-  const permissionKey=status==='approved'?'result.approve':'result.entry';
+  const permissionKey=(status==='approved'||req.body?.reperform===true)?'result.approve':'result.entry';
   return requirePermission(permissionKey)(req,res,next);
 }
 
@@ -2730,7 +2730,7 @@ app.put('/api/results/:invoiceNo/tests/:testId', requireAuth, requireResultWrite
     }
 
     const it=await client.query(
-      `SELECT it.id AS invoice_test_id
+      `SELECT it.id AS invoice_test_id,it.result_remarks
        FROM invoice_tests it
        JOIN invoices i ON i.id=it.invoice_id
        JOIN patients p ON p.id=i.patient_id
@@ -2760,6 +2760,24 @@ app.put('/api/results/:invoiceNo/tests/:testId', requireAuth, requireResultWrite
     }
 
     const invoiceTestId=it.rows[0].invoice_test_id;
+
+    // All-test approval guard: a routine save must never undo a signed-off result.
+    // Reperform is explicit, audited, and requires result.approve permission.
+    const prior=await client.query(
+      `SELECT parameter_id,result_value,status,approved_at
+       FROM test_results WHERE invoice_test_id=$1 ORDER BY parameter_id FOR UPDATE`,
+      [invoiceTestId]
+    );
+    const wasApproved=prior.rows.some(r=>r.status==='approved');
+    const reperform=req.body?.reperform===true;
+    if(wasApproved && !reperform && status==='saved'){
+      const err=new Error('Approved results are locked. Use Reperform with approval permission.');
+      err.httpStatus=409;throw err;
+    }
+    if(reperform && status!=='saved'){
+      const err=new Error('Reperform must reset results to saved/pending first.');
+      err.httpStatus=400;throw err;
+    }
 
     // Crossmatch metadata is stored against this specific invoice_tests row.
     // Non-crossmatch writes never overwrite it; an omitted field preserves existing data.
@@ -2834,6 +2852,22 @@ app.put('/api/results/:invoiceNo/tests/:testId', requireAuth, requireResultWrite
       clean.push({parameterId,resultValue});
     }
 
+    // Do not silently change the contents of an already-approved report.
+    // Identical approval requests are idempotent and preserve original signatures.
+    if(wasApproved && !reperform && status==='approved'){
+      const oldValues=new Map(prior.rows.map(r=>[String(r.parameter_id),String(r.result_value)]));
+      const identical=prior.rows.length===clean.length &&
+        prior.rows.every(r=>r.status==='approved' && r.approved_at!=null) &&
+        clean.every(r=>oldValues.get(String(r.parameterId))===r.resultValue);
+      if(!identical || remarks!==String(it.rows[0].result_remarks||'').trim()){
+        const err=new Error('Approved results cannot be changed. Use Reperform before entering revised values.');
+        err.httpStatus=409;throw err;
+      }
+      await client.query('COMMIT');
+      return res.json({ok:true,invoice_no:invoiceNo,test_id:testId,
+        status:'approved',remarks,saved_results:clean.length,verified:true,unchanged:true});
+    }
+
     await client.query(
       `DELETE FROM test_results WHERE invoice_test_id=$1`,
       [invoiceTestId]
@@ -2851,15 +2885,26 @@ app.put('/api/results/:invoiceNo/tests/:testId', requireAuth, requireResultWrite
       );
     }
 
+    // Verify the committed state *inside the transaction* before reporting success.
+    const verified=await client.query(
+      `SELECT COUNT(*)::int AS total,
+              COUNT(*) FILTER (WHERE status=$2)::int AS correct,
+              COUNT(*) FILTER (WHERE status='approved' AND approved_at IS NOT NULL
+                 AND approved_by IS NOT NULL)::int AS signed
+       FROM test_results WHERE invoice_test_id=$1`,
+      [invoiceTestId,status]
+    );
+    const v=verified.rows[0];
+    if(v.total!==clean.length || v.correct!==clean.length ||
+       (status==='approved' && (clean.length===0 || v.signed!==clean.length))){
+      const err=new Error('Result status verification failed; transaction rolled back.');
+      err.httpStatus=500;throw err;
+    }
     await client.query('COMMIT');
 
     res.json({
-      ok:true,
-      invoice_no:invoiceNo,
-      test_id:testId,
-      status,
-      remarks,
-      saved_results:clean.length
+      ok:true,invoice_no:invoiceNo,test_id:testId,status,remarks,
+      saved_results:clean.length,verified:true
     });
 
   }catch(e){
