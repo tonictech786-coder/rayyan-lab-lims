@@ -2365,7 +2365,7 @@ app.post('/api/invoices', requireAuth, async (req,res)=>{
     let inv;
     if(b.editing_existing && b.invoice_no){
       inv=await client.query(
-        `SELECT i.id,i.invoice_no
+        `SELECT i.id,i.invoice_no,i.patient_id
          FROM invoices i
          JOIN patients p ON p.id=i.patient_id
          WHERE i.invoice_no=$1
@@ -2389,6 +2389,9 @@ app.post('/api/invoices', requireAuth, async (req,res)=>{
 
         throw new Error('Invoice not found');
       }
+    }
+    if(b.editing_existing && inv?.rowCount && String(inv.rows[0].patient_id)!==String(patientId)){
+      throw new Error('Existing invoice patient does not match the selected MR');
     }
     if(!inv || !inv.rowCount){
       const seq=await client.query("SELECT 'INV-'||LPAD(nextval('invoice_number_seq')::text,6,'0') AS invoice_no");
@@ -2499,7 +2502,7 @@ app.get('/api/results-center/snapshot', requireAuth, async (req,res)=>{
     const q=String(req.query.q||'').trim();
     const r=await pool.query(`
       WITH selected AS (
-        SELECT i.id, i.invoice_no, i.created_at, i.gross_amount,i.discount_amount,
+        SELECT i.id, i.invoice_no, i.created_at, i.gross_amount,i.discount_percent,i.discount_amount,
                i.net_amount,i.paid_amount,i.due_amount,
                p.mr_number,p.patient_name,p.father_husband,p.age,p.gender,
                p.phone,p.cnic,p.ref_by,p.registration_location,p.registration_at
@@ -2511,7 +2514,7 @@ app.get('/api/results-center/snapshot', requireAuth, async (req,res)=>{
       )
       SELECT s.*,COALESCE((
         SELECT json_agg(json_build_object(
-          'id',t.id,'code',t.code,'name',t.name,'rate',it.rate,
+          'id',t.id,'code',t.code,'name',t.name,'category',t.category,'rate',it.rate,
           'invoice_test_id',it.id,'discount_percent',it.discount_percent,
           'discount_amount',it.discount_amount,'net_amount',it.net_amount,
           'status',COALESCE((SELECT CASE
