@@ -2488,6 +2488,72 @@ app.get('/api/invoices', requireAuth, async (req,res)=>{
   }
 });
 
+// Sync/CBC QA: authorized invoice snapshot, including linked Test Master records.
+// Read-only; no mutation of historical invoices or results.
+app.get('/api/results-center/snapshot', requireAuth, async (req,res)=>{
+  try {
+    const admin=req.user.role==='Main Lab Admin';
+    if(!admin && !req.user.centerId) return res.status(403).json({error:'No collection center assigned'});
+    const limit=Math.min(200,Math.max(1,Number.parseInt(req.query.limit,10)||100));
+    const offset=Math.max(0,Number.parseInt(req.query.offset,10)||0);
+    const q=String(req.query.q||'').trim();
+    const r=await pool.query(`
+      WITH selected AS (
+        SELECT i.id, i.invoice_no, i.created_at, i.gross_amount,i.discount_amount,
+               i.net_amount,i.paid_amount,i.due_amount,
+               p.mr_number,p.patient_name,p.father_husband,p.age,p.gender,
+               p.phone,p.cnic,p.ref_by,p.registration_location,p.registration_at
+        FROM invoices i JOIN patients p ON p.id=i.patient_id
+        WHERE ($1::boolean OR p.center_id=$2::uuid)
+          AND ($3='' OR i.invoice_no ILIKE $4 OR p.mr_number ILIKE $4
+                OR p.patient_name ILIKE $4 OR p.phone ILIKE $4)
+        ORDER BY i.id DESC LIMIT $5 OFFSET $6
+      )
+      SELECT s.*,COALESCE((
+        SELECT json_agg(json_build_object(
+          'id',t.id,'code',t.code,'name',t.name,'rate',it.rate,
+          'invoice_test_id',it.id,'discount_percent',it.discount_percent,
+          'discount_amount',it.discount_amount,'net_amount',it.net_amount,
+          'status',COALESCE((SELECT CASE
+            WHEN COUNT(*)=0 THEN 'pending'
+            WHEN BOOL_AND(tr.status='approved') THEN 'approved'
+            ELSE 'saved' END
+            FROM test_results tr WHERE tr.invoice_test_id=it.id),'pending'))
+          ORDER BY it.id)
+        FROM invoice_tests it JOIN tests t ON t.id=it.test_id
+        WHERE it.invoice_id=s.id
+      ),'[]'::json) AS items
+      FROM selected s ORDER BY s.id DESC`,
+      [admin,req.user.centerId||null,q,`%${q}%`,limit,offset]);
+    res.set('Cache-Control','no-store');
+    res.json({ok:true,rows:r.rows,limit,offset,has_more:r.rows.length===limit});
+  } catch(e) {
+    console.error('Results Center snapshot error:',e);
+    res.status(500).json({ok:false,error:'Unable to load results center snapshot'});
+  }
+});
+
+// RC3: read-only registration-only patients for cross-device Results Center.
+// Center scope is enforced server-side; no local browser data is trusted.
+app.get('/api/results-center/uninvoiced', requireAuth, async (req,res)=>{
+  try {
+    const admin=req.user.role==='Main Lab Admin';
+    if(!admin && !req.user.centerId)return res.status(403).json({ok:false,error:'No collection center assigned'});
+    const limit=Math.min(200,Math.max(1,Number.parseInt(req.query.limit,10)||100));
+    const offset=Math.max(0,Number.parseInt(req.query.offset,10)||0);
+    const r=await pool.query(`
+      SELECT p.mr_number,p.patient_name,p.father_husband,p.age,p.gender,
+             p.phone,p.cnic,p.ref_by,p.registration_location,p.registration_at
+      FROM patients p
+      WHERE ($1::boolean OR p.center_id=$2::uuid)
+        AND NOT EXISTS (SELECT 1 FROM invoices i WHERE i.patient_id=p.id)
+      ORDER BY p.id DESC LIMIT $3 OFFSET $4`,
+      [admin,req.user.centerId||null,limit,offset]);
+    res.set('Cache-Control','no-store');
+    res.json({ok:true,rows:r.rows,has_more:r.rows.length===limit});
+  }catch(e){console.error('Uninvoiced Results Center:',e);res.status(500).json({ok:false,error:'Unable to load uninvoiced patients'});}
+});
+
 // ===== POINT #8: ACCOUNTING MODULE - STAGE 1 DASHBOARD =====
 // Read-only accounting foundation. Totals are derived from the existing
 // invoices table so historical patient/invoice/report behavior is untouched.
