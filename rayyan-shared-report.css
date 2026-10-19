@@ -1001,3 +1001,22 @@ body *{visibility:hidden!important}
 @media print {
   #reportPreview .report-page {padding-bottom:6mm!important;}
 }
+
+/* Doctor Portal-only screen layout: Main Lab legacy absolute preview rule
+   removed the preview from normal flow and covered Back/Print/PDF controls.
+   This override retains the validated A4 page geometry and print rules. */
+@media screen {
+  body:has(#report > #reportPreview) #report #reportPreview {
+    position:relative!important; left:auto!important; top:auto!important;
+    width:210mm!important; max-width:100%!important; margin:12px auto!important;
+    height:auto!important; overflow:visible!important;
+  }
+  body:has(#report > #reportPreview) #report {
+    position:relative!important; overflow:visible!important;
+  }
+  body:has(#report > #reportPreview) #backBtn,
+  body:has(#report > #reportPreview) #printBtn,
+  body:has(#report > #reportPreview) #savePdfBtn {
+    position:relative!important; z-index:2!important;
+  }
+}
