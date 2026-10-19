@@ -1499,6 +1499,21 @@ app.get('/api/patients', requireAuth, async (req,res)=>{
   }
 });
 
+// Doctor Portal: assign only NEW patients to an unambiguous active backend doctor.
+ // Existing patients are intentionally never backfilled or reassigned.
+async function resolveNewPatientDoctorId(db, referral) {
+  const normalized = String(referral || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (!normalized) return null;
+  const matches = await db.query(
+    `SELECT id FROM doctors
+     WHERE active = true
+       AND UPPER(REGEXP_REPLACE(name, '[^A-Za-z0-9]', '', 'g')) = $1
+     LIMIT 2`,
+    [normalized]
+  );
+  return matches.rowCount === 1 ? matches.rows[0].id : null;
+}
+
 app.post('/api/patients', requireAuth, async (req,res)=>{
   const p=req.body||{};
 
@@ -1529,10 +1544,11 @@ app.post('/api/patients', requireAuth, async (req,res)=>{
         ? 'Head Office'
         : center.rows[0].center_name;
 
+    const newDoctorId=await resolveNewPatientDoctorId(pool,p.ref_by);
     const r=await pool.query(
       `INSERT INTO patients
-       (mr_number,patient_name,father_husband,age,gender,phone,cnic,ref_by,registration_location,center_id)
-       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+       (mr_number,patient_name,father_husband,age,gender,phone,cnic,ref_by,registration_location,center_id,doctor_id)
+       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
        RETURNING *`,
       [
         p.mr_number,
@@ -1544,7 +1560,8 @@ app.post('/api/patients', requireAuth, async (req,res)=>{
         p.cnic||null,
         p.ref_by||null,
         registrationLocation,
-        centerId
+        centerId,
+        newDoctorId
       ]
     );
 
@@ -2316,10 +2333,11 @@ app.post('/api/invoices', requireAuth, async (req,res)=>{
         throw new Error('Patient MR belongs to another collection center');
       }
 
+      const newDoctorId=await resolveNewPatientDoctorId(client,b.doctor);
       patient=await client.query(
         `INSERT INTO patients
-         (mr_number,patient_name,father_husband,age,gender,phone,cnic,ref_by,registration_location,center_id)
-         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+         (mr_number,patient_name,father_husband,age,gender,phone,cnic,ref_by,registration_location,center_id,doctor_id)
+         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
          RETURNING id,mr_number,center_id`,
         [
           b.mr,
@@ -2331,7 +2349,8 @@ app.post('/api/invoices', requireAuth, async (req,res)=>{
           b.cnic||null,
           b.doctor||null,
           registrationLocation,
-          centerId
+          centerId,
+          newDoctorId
         ]
       );
     } else {
