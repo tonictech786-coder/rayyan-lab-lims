@@ -228,7 +228,7 @@ function patientInfoHtml(p,invoiceNo){
 }
 
 function asText(v){return String(v??'').trim();}
-function approvedDate(reports){const times=reports.flatMap(t=>(t.results||[]).map(r=>r.approved_at)).filter(Boolean).map(x=>new Date(x)).filter(d=>Number.isFinite(d.getTime()));return times.length?new Date(Math.max(...times.map(x=>x.getTime()))):null;}
+function approvedDate(reports){const times=reports.flatMap(t=>[t.approved_at,...(t.results||[]).map(r=>r.approved_at)]).filter(Boolean).map(x=>new Date(x)).filter(d=>Number.isFinite(d.getTime()));return times.length?new Date(Math.max(...times.map(x=>x.getTime()))):null;}
 function referenceFor(gender,r){const g=asText(gender).toLowerCase();if(g==='female')return r.ref_female||r.ref_male||r.ref_children||'';if(g==='children'||g==='child')return r.ref_children||r.ref_male||r.ref_female||'';return r.ref_male||r.ref_female||r.ref_children||'';}
 async function render(reports,host,secureQR){
  if(!host||!Array.isArray(reports)||!reports.length)throw Error('No report data');
