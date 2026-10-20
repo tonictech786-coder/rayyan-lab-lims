@@ -8357,6 +8357,43 @@ new MutationObserver(v104Launcher).observe(document.body,{childList:true,subtree
 @media print{.v106title{padding:4px 6px!important;margin-bottom:3px!important}.v106title h3{font-size:12px!important}.v106title small,.v106safe{font-size:5.6px!important}.v106safe{padding:3px 6px!important}.v106top{gap:3px!important}.v106hd{font-size:6.6px!important;padding:3px 4px!important}.v106tbl{font-size:5.7px!important}.v106tbl td,.v106tbl th{padding:2px 3px!important}.v106big{font-size:10px!important}.v106cross,.v106final,.v106note{margin-top:3px!important}.v106final .lab{font-size:7px!important;padding:4px 6px!important}.v106final .result{font-size:14px!important;padding:4px 7px!important}.v106final small{font-size:5.2px!important}.v106note .body{font-size:5.4px!important;padding:3px 5px!important}.v106safety{font-size:5px!important;padding:3px 5px!important;margin-top:3px!important}}
 </style>
 
+
+<style id="rayyan-crossmatch-simple-readable-20261020">
+/* Crossmatch only: leave all other report styles and print packing untouched. */
+.xm-simple{font-family:Arial,Helvetica,sans-serif;color:#173c5d;margin-top:5px;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.xm-simple .xm-title{font-size:21px;font-weight:900;letter-spacing:.4px;color:#123c63;border-bottom:3px solid #236b9b;padding:7px 4px 9px;margin-bottom:12px}
+.xm-simple .xm-two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.xm-simple .xm-card{border:1px solid #b7cedf;border-radius:5px;overflow:hidden;background:white}
+.xm-simple .xm-card h3{margin:0!important;padding:10px 12px!important;font-size:16px!important;line-height:1.2!important;font-weight:900!important;background:#e7f2f9!important;color:#123c63!important;border:0!important;border-bottom:1px solid #c6dce9!important;letter-spacing:.2px!important}
+.xm-simple .xm-card table{margin:0!important;width:100%;border-collapse:collapse;table-layout:fixed;font-size:12.5px}
+.xm-simple .xm-card th,.xm-simple .xm-card td{padding:8px 10px!important;line-height:1.3!important;border:0!important;border-bottom:1px solid #e0eaf0!important;text-align:left!important;overflow-wrap:anywhere}
+.xm-simple .xm-card th{width:48%;font-weight:750;background:#fff!important;color:#29465c}
+.xm-simple .xm-card td{font-weight:700;color:#102e4c}
+.xm-simple .xm-wide{margin-top:12px}
+.xm-simple .xm-screen th{width:65%!important}
+.xm-simple .xm-screen td{font-weight:850!important;font-size:13px!important}
+.xm-simple .xm-ok{color:#147443!important}.xm-simple .xm-bad{color:#b32525!important}
+.xm-simple .xm-final{margin-top:13px;border:2px solid #dfc27a;background:#fffaf0;border-radius:6px;padding:12px 16px;text-align:center}
+.xm-simple .xm-final>div{font-size:13px;font-weight:850;letter-spacing:.4px}
+.xm-simple .xm-final strong{display:block;font-size:23px;line-height:1.3;margin-top:4px;color:#875a00}
+.xm-simple .xm-final.ok{border-color:#9bceb2;background:#f1fbf5}.xm-simple .xm-final.ok strong{color:#167343}
+.xm-simple .xm-final.bad{border-color:#e6abab;background:#fff4f4}.xm-simple .xm-final.bad strong{color:#a61b1b}
+.xm-simple .xm-final small{display:block;font-size:11px;margin-top:5px;line-height:1.3;color:#465a68}
+.xm-simple .xm-caution{font-size:10.5px;line-height:1.35;color:#516474;margin:11px 2px 0}
+@media print{
+ .xm-simple .xm-title{font-size:19px!important;padding:5px 3px 7px!important;margin-bottom:9px!important}
+ .xm-simple .xm-two{gap:9px!important}
+ .xm-simple .xm-card h3{font-size:15px!important;padding:8px 10px!important}
+ .xm-simple .xm-card table{font-size:11.5px!important}
+ .xm-simple .xm-card th,.xm-simple .xm-card td{font-size:11.5px!important;padding:6px 8px!important;line-height:1.2!important}
+ .xm-simple .xm-screen td{font-size:12px!important}
+ .xm-simple .xm-wide{margin-top:9px!important}
+ .xm-simple .xm-final{margin-top:10px!important;padding:9px 12px!important}
+ .xm-simple .xm-final strong{font-size:21px!important}
+ .xm-simple .xm-final small{font-size:10px!important}
+ .xm-simple .xm-caution{font-size:9px!important;margin-top:8px!important}
+}
+</style>
 <script id="v106-crossmatch-entry">
 (function(){
  /* add donor demographics + manual donor TTI fields to existing Crossmatch test UI without DB schema changes */
@@ -8393,38 +8430,40 @@ new MutationObserver(v104Launcher).observe(document.body,{childList:true,subtree
 
 <script id="v106-new-crossmatch-report">
 (function(){
- const E=s=>typeof escapeHtml==='function'?escapeHtml(String(s??'')):String(s??'');
+ const E=s=>typeof escapeHtml==='function'?escapeHtml(String(s??'')):String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  function arr(t){const s=readResults();return Object.keys(s).filter(k=>k.startsWith(t.key+'_')&&k!==t.key+'__remarks').map(k=>s[k])}
- function g(t,p){return arr(t).find(x=>String(x?.param||'').trim().toUpperCase()===p)?.result||''}
- function x(label){return window.v106XMExtra?.val(label)||''}
+ function g(t,p){return String(arr(t).find(x=>String(x?.param||'').trim().toUpperCase()===p)?.result||'').trim()}
+ function x(label){return String(window.v106XMExtra?.val(label)||'').trim()}
  function patient(){const p=activeRecord?.patientData||{};return {name:p.name||p.patientName||activeRecord?.name||'—',mr:p.mr||activeRecord?.mr||'—',age:p.age||'—',gender:p.gender||'—'}}
- function aboOK(p,d){const m={O:['O'],A:['A','O'],B:['B','O'],AB:['AB','A','B','O']};return !!(p&&d&&m[p]?.includes(d))}
- function rhOK(p,d){return !!(p&&d&&(/^pos/i.test(p)||/^neg/i.test(d)))}
- function status(t,pA,pR,dA,dR){
-  const req=['IMMEDIATE SPIN / ROOM TEMPERATURE','37°C INCUBATION','AHG PHASE / IAT'].map(k=>g(t,k)).filter(v=>v&&!/^not performed$/i.test(v));
-  if(!pA||!pR||!dA||!dR||!req.length)return ['PENDING','pending','Required grouping/crossmatch data are incomplete.'];
-  if(!aboOK(pA,dA)||!rhOK(pR,dR)||req.some(v=>/^positive$/i.test(v)))return ['INCOMPATIBLE','incompat','Entered ABO/Rh(D) or serologic crossmatch findings indicate incompatibility.'];
-  return ['COMPATIBLE','compat','No serologic evidence of incompatibility is indicated by the entered required crossmatch results.'];
- }
+ function aboOK(p,d){const m={O:['O'],A:['A','O'],B:['B','O'],AB:['AB','A','B','O']};return !!m[String(p).toUpperCase()]?.includes(String(d).toUpperCase())}
+ function rhOK(p,d){return /^pos/i.test(p)||/^neg/i.test(d)}
  function report(t){
-  const p=patient(),pA=g(t,'PATIENT ABO GROUP'),pR=g(t,'PATIENT RH(D)'),dA=g(t,'DONOR ABO GROUP'),dR=g(t,'DONOR RH(D)'),unit=g(t,'DONOR UNIT / BAG NO.'),st=status(t,pA,pR,dA,dR);
-  const donor={name:x('Donor Name / ID')||'—',age:x('Donor Age')||'—',gender:x('Donor Gender')||'—',date:x('Donor Date of Collection')||'—'};
+  const p=patient(),pA=g(t,'PATIENT ABO GROUP'),pR=g(t,'PATIENT RH(D)'),dA=g(t,'DONOR ABO GROUP'),dR=g(t,'DONOR RH(D)'),unit=g(t,'DONOR UNIT / BAG NO.');
+  const donor={name:x('Donor Name / ID'),age:x('Donor Age'),gender:x('Donor Gender'),date:x('Donor Date of Collection')};
   const tti=[['HBsAg',x('HBsAg')],['Anti-HCV',x('Anti-HCV')],['HIV 1 & 2',x('HIV 1 & 2')],['VDRL',x('VDRL')]];
-  const ttirows=tti.map(([n,v])=>`<tr><td>${E(n)}</td><td class="${/^negative$/i.test(v)?'v106ok':/^positive$/i.test(v)?'v106bad':''}">${E(v||'—')}</td></tr>`).join('');
-  const phases=[['Immediate Spin (RT)',g(t,'IMMEDIATE SPIN / ROOM TEMPERATURE')],['37°C Incubation',g(t,'37°C INCUBATION')],['AHG Phase (IAT / Coombs)',g(t,'AHG PHASE / IAT')]];
+  const phases=[['Immediate Spin (RT)',g(t,'IMMEDIATE SPIN / ROOM TEMPERATURE')],['37°C Incubation',g(t,'37°C INCUBATION')],['AHG Phase (IAT)',g(t,'AHG PHASE / IAT')]];
   const minor=g(t,'MINOR CROSSMATCH (IF REQUIRED BY SOP)');
-  const rows=phases.map(([n,v])=>{let s=/^negative$/i.test(v)?'Compatible':/^positive$/i.test(v)?'Incompatible':v||'—';return `<tr><td>${E(n)}</td><td>${E(v||'—')}</td><td>${E(minor||'—')}</td><td class="${s==='Compatible'?'v106ok':s==='Incompatible'?'v106bad':'v106wait'}">${E(s)}</td><td>${/^negative$/i.test(v)?'No reaction entered':/^positive$/i.test(v)?'Reaction entered':'—'}</td></tr>`}).join('');
-  return `<div class="v106r">
-   <div class="v106title"><div><h3>BLOOD CROSS MATHING</h3><small>Serologic Compatibility Testing (Major & Minor Crossmatch)</small></div><div class="v106safe">SAFE TRANSFUSION</div></div>
-   <div class="v106top">
-    <div class="v106box"><div class="v106hd">PATIENT INFORMATION</div><table class="v106tbl"><tr><td>Patient Name</td><td>${E(p.name)}</td></tr><tr><td>Patient ID / MR</td><td>${E(p.mr)}</td></tr><tr><td>Age / Gender</td><td>${E(p.age)} / ${E(p.gender)}</td></tr><tr><td class="v106sub" colspan="2">PATIENT BLOOD GROUP</td></tr><tr><td>ABO Group</td><td class="v106big">${E(pA||'—')}</td></tr><tr><td>Rh (D) Factor</td><td>${E(pR||'—')}</td></tr></table></div>
-    <div class="v106box v106donor"><div class="v106hd">DONOR INFORMATION</div><table class="v106tbl"><tr><td>Donor Name / ID</td><td>${E(donor.name)}</td></tr><tr><td>Age / Gender</td><td>${E(donor.age)} / ${E(donor.gender)}</td></tr><tr><td>Donor Unit / Bag No.</td><td>${E(unit||'—')}</td></tr><tr><td>Date of Collection</td><td>${E(donor.date)}</td></tr><tr><td class="v106sub" colspan="2">DONOR BLOOD GROUP</td></tr><tr><td>ABO Group</td><td class="v106big">${E(dA||'—')}</td></tr><tr><td>Rh (D) Factor</td><td>${E(dR||'—')}</td></tr></table></div>
-    <div class="v106box v106sero"><div class="v106hd">DONOR SEROLOGY (TTI)</div><table class="v106tbl"><tr><th>Test</th><th>Result</th></tr>${ttirows}</table></div>
+  const positive=phases.some(([,v])=>/^positive$/i.test(v))||/^positive$/i.test(minor);
+  const badGroup=!!(pA&&pR&&dA&&dR)&&(!aboOK(pA,dA)||!rhOK(pR,dR));
+  // Conservative display only: never authorize transfusion from frontend-calculated status.
+  const complete=!!(donor.name&&unit&&pA&&pR&&dA&&dR&&tti.every(([,v])=>/^(negative|non-reactive)$/i.test(v))&&phases.every(([,v])=>/^(negative|positive)$/i.test(v)));
+  const incompatible=positive||badGroup;
+  const state=incompatible?'INCOMPATIBLE':complete?'SEROLOGICALLY COMPATIBLE':'PENDING / INCOMPLETE';
+  const cls=incompatible?'bad':complete?'ok':'pending';
+  const note=incompatible?'Review incompatible findings. Do not release automatically.':complete?'Requires authorized review and release under the validated transfusion SOP.':'Donor details, screening or required crossmatch results are incomplete.';
+  const cell=(k,v)=>`<tr><th>${E(k)}</th><td>${E(v||'—')}</td></tr>`;
+  const ttirows=tti.map(([k,v])=>`<tr><th>${E(k)}</th><td class="${/^(negative|non-reactive)$/i.test(v)?'xm-ok':/^(positive|reactive)$/i.test(v)?'xm-bad':''}">${E(v||'—')}</td></tr>`).join('');
+  const phaseRows=phases.map(([k,v])=>`<tr><th>${E(k)}</th><td class="${/^negative$/i.test(v)?'xm-ok':/^positive$/i.test(v)?'xm-bad':''}">${E(v||'—')}</td></tr>`).join('');
+  return `<div class="xm-simple">
+   <div class="xm-title">BLOOD CROSSMATCH REPORT</div>
+   <div class="xm-two">
+    <section class="xm-card"><h3>PATIENT INFORMATION</h3><table>${cell('Patient Name',p.name)}${cell('MR Number',p.mr)}${cell('Age / Gender',`${p.age} / ${p.gender}`)}${cell('Blood Group',pA&&pR?`${pA} ${/^pos/i.test(pR)?'+':/^neg/i.test(pR)?'−':pR}`:'—')}</table></section>
+    <section class="xm-card"><h3>DONOR INFORMATION</h3><table>${cell('Donor Name / ID',donor.name)}${cell('Bag / Unit No.',unit)}${cell('Age / Gender',donor.age||donor.gender?`${donor.age||'—'} / ${donor.gender||'—'}`:'—')}${cell('Collection Date',donor.date)}${cell('Blood Group',dA&&dR?`${dA} ${/^pos/i.test(dR)?'+':/^neg/i.test(dR)?'−':dR}`:'—')}</table></section>
    </div>
-   <div class="v106box v106cross"><div class="v106hd">CROSSMATCH RESULTS</div><table class="v106tbl"><tr><th>Test Phase</th><th>Major Crossmatch</th><th>Minor Crossmatch</th><th>Result</th><th>Interpretation</th></tr>${rows}</table></div>
-   <div class="v106final ${st[1]}"><div class="lab">FINAL RESULT</div><div class="result">${E(st[0])}<small>${E(st[2])}</small></div></div>
-   <div class="v106box v106note"><div class="v106hd">INTERPRETATION / CLINICAL NOTE</div><div class="body"><ul><li>Crossmatch findings are reported from the entered serologic reactions and ABO/Rh(D) data.</li><li>A positive reaction in a required phase is flagged as incompatible; incomplete testing remains pending.</li><li>Donor TTI results are displayed exactly as manually entered and are not used by this renderer to authorize transfusion.</li><li>Final component selection and release must follow the laboratory/hospital validated transfusion SOP and authorized review.</li></ul></div></div>
-   <div class="v106safety"><b>Transfusion safety:</b> Verify patient/specimen identity, donor unit identity, ABO/Rh(D), required infectious-disease screening and compatibility testing before authorized release. Automated LIMS wording is decision support only.</div>
+   <section class="xm-card xm-wide"><h3>DONOR SCREENING</h3><table class="xm-screen"><thead><tr><th>SCREENING TEST</th><th>RESULT</th></tr></thead><tbody>${ttirows}</tbody></table></section>
+   <section class="xm-card xm-wide"><h3>CROSSMATCH / COMPATIBILITY</h3><table class="xm-screen"><thead><tr><th>TEST</th><th>RESULT</th></tr></thead><tbody>${phaseRows}<tr><th>Minor Crossmatch (if required)</th><td>${E(minor||'—')}</td></tr></tbody></table></section>
+   <div class="xm-final ${cls}"><div>FINAL COMPATIBILITY RESULT</div><strong>${E(state)}</strong><small>${E(note)}</small></div>
+   <p class="xm-caution">Compatibility status is decision support only. Verify patient and donor identity, required screening and testing; blood release requires authorized review under the laboratory transfusion SOP.</p>
   </div>`;
  }
  const prev=window.reportSectionHtml;
