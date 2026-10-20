@@ -3337,6 +3337,35 @@ app.get('/api/doctor-portal/reports',doctorAuth,async(req,res)=>{
     await doctorLog(req,{doctorId:req.doctor.id,action:'LIST_REPORTS',success:true});res.json({ok:true,reports:r.rows});
   }catch(e){console.error('Doctor reports:',e);res.status(500).json({ok:false,error:'Unable to load reports'});}
 });
+// Doctor Portal QR: doctor-scoped approved test, existing patient QR verification system.
+app.post('/api/doctor-portal/reports/:id/qr-link',doctorAuth,async(req,res)=>{
+  const id=positiveInteger(req.params.id);
+  if(!id)return res.status(400).json({ok:false,error:'Invalid report'});
+  try{
+    // Doctor ownership and full approval are verified on the server.
+    const report=await doctorReport(id,req.doctor.id);
+    if(!report){
+      await doctorLog(req,{doctorId:req.doctor.id,invoiceTestId:id,action:'CREATE_REPORT_QR',success:false});
+      return res.status(404).json({ok:false,error:'Approved report unavailable'});
+    }
+    const inv=await pool.query(`SELECT i.id FROM invoices i JOIN invoice_tests it ON it.invoice_id=i.id
+      JOIN patients p ON p.id=i.patient_id WHERE it.id=$1 AND p.doctor_id=$2 AND i.invoice_no=$3 LIMIT 1`,
+      [id,req.doctor.id,report.invoice_no]);
+    if(!inv.rowCount)return res.status(404).json({ok:false,error:'Approved report unavailable'});
+    const eligible=await qrEligibleTests(pool,inv.rows[0].id,[id]);
+    if(eligible.rowCount!==1)return res.status(409).json({ok:false,error:'Report approval changed; reload report'});
+    const {randomBytes,createHash}=await import('node:crypto');
+    const secret=randomBytes(32).toString('hex');
+    const hash=createHash('sha256').update(secret).digest('hex');
+    const saved=await pool.query(`INSERT INTO report_qr_links
+      (invoice_id,token_hash,selected_invoice_test_ids,created_by,expires_at)
+      VALUES($1,$2,$3::jsonb,NULL,NOW()+INTERVAL '168 hours') RETURNING id,expires_at`,
+      [inv.rows[0].id,hash,JSON.stringify([id])]);
+    await doctorLog(req,{doctorId:req.doctor.id,invoiceTestId:id,action:'CREATE_REPORT_QR',success:true});
+    res.set({'Cache-Control':'no-store','Referrer-Policy':'no-referrer'});
+    return res.status(201).json({ok:true,path:'/r/#'+secret,expiresAt:saved.rows[0].expires_at});
+  }catch(e){console.error('Doctor QR creation:',e);return res.status(500).json({ok:false,error:'Unable to create secure report QR'});}
+});
 app.get('/api/doctor-portal/reports/:id',doctorAuth,async(req,res)=>{
   const id=positiveInteger(req.params.id);if(!id)return res.status(400).json({ok:false,error:'Invalid report'});
   try{const report=await doctorReport(id,req.doctor.id);await doctorLog(req,{doctorId:req.doctor.id,invoiceTestId:id,action:'VIEW_REPORT',success:!!report});if(!report)return res.status(404).json({ok:false,error:'Approved report not found'});res.json({ok:true,report});}
