@@ -12973,6 +12973,20 @@ function rayyanQualitativeEntry(){
    let cutoff=String(cutRow?.result??'').trim();
    if(!cutoff&&Number.isFinite(numberFrom(cutRow?.ref)))cutoff=String(cutRow.ref).trim();
    if(!cutoff&&Number.isFinite(numberFrom(patientRow?.ref)))cutoff=String(patientRow.ref).trim();
+   // The on-screen ELISA cut-off can be a virtual row derived from the DB parameter
+   // reference. Virtual rows are not saved by v55StoreCurrent, so recover that
+   // same validated configured reference from the per-test parameter cache.
+   if(!cutoff){
+     const key=String(t?.key||'');
+     let params=[];
+     try{params=(typeof v55ParamsCache!=='undefined'&&v55ParamsCache[key])||
+       (typeof rayyanReportParameterCache!=='undefined'&&rayyanReportParameterCache.get(key))||[];}catch(e){}
+     const n=x=>norm(x);
+     const match=params.find(p=>['cut off coi','cut off value','cutoff','cut off'].includes(n(p?.[0])))||
+       params.find(p=>['elisa result','patient value','patient od','sample value'].includes(n(p?.[0])));
+     const configured=String(match?.[2]??'').trim();
+     if(configured&&Number.isFinite(numberFrom(configured)))cutoff=configured;
+   }
    const result=interpret(patient,cutoff)||String(resultRow?.result??'').trim()||'—';
    return {patient,cutoff,result};
  }
@@ -12992,6 +13006,27 @@ function rayyanQualitativeEntry(){
 })();
 </script>
 <!-- END RAYYAN LAB v153 -->
+<!-- RAYYAN LAB ELISA legibility correction: print and preview match -->
+<style id="rayyan-elisa-legible-20261020">
+#reportPreview .report-section.v151-elisa-report.v153-elisa-report .v151-elisa-table,
+.report-section.v151-elisa-report.v153-elisa-report .v151-elisa-table{font-size:12px!important;line-height:1.35!important}
+#reportPreview .v153-elisa-report .v151-elisa-table th,
+#reportPreview .v153-elisa-report .v151-elisa-table td{font-size:11.5px!important;line-height:1.3!important;padding:8px 7px!important}
+#reportPreview .v153-elisa-report .v151-elisa-test{font-weight:900!important}
+#reportPreview .v153-elisa-report .v153-elisa-result{font-weight:900!important;font-size:12.5px!important}
+#reportPreview .v153-elisa-report .v151-elisa-box{margin-top:9px!important}
+#reportPreview .v153-elisa-report .v151-elisa-box h4{font-size:11.5px!important;line-height:1.3!important;padding:7px 9px!important}
+#reportPreview .v153-elisa-report .v151-elisa-box-body{font-size:11px!important;line-height:1.5!important;padding:9px 11px!important}
+#reportPreview .v153-elisa-report .v151-elisa-note{font-size:10px!important;line-height:1.4!important;margin-top:8px!important}
+@media print{
+ #reportPreview .v153-elisa-report .v151-elisa-table th,
+ #reportPreview .v153-elisa-report .v151-elisa-table td{font-size:11.5px!important;line-height:1.3!important;padding:8px 7px!important}
+ #reportPreview .v153-elisa-report .v151-elisa-box h4{font-size:11.5px!important;padding:7px 9px!important}
+ #reportPreview .v153-elisa-report .v151-elisa-box-body{font-size:11px!important;line-height:1.5!important;padding:9px 11px!important}
+ #reportPreview .v153-elisa-report .v151-elisa-note{font-size:10px!important;line-height:1.4!important}
+}
+</style>
+
 
 <!-- POINT12 V161: responsive result tabs; report content/pagination untouched -->
 <style id="rayyan-point12-v161-result-tabs">
