@@ -2420,6 +2420,47 @@ app.post('/api/invoices', requireAuth, async (req,res)=>{
       await client.query(`UPDATE invoices SET patient_id=$2,gross_amount=$3,discount_percent=$4,discount_amount=$5,net_amount=$6,paid_amount=$7,due_amount=$8,updated_at=NOW() WHERE id=$1`,[inv.rows[0].id,patientId,b.gross||0,b.discount_percent||0,b.discount_amount||0,b.net||0,b.paid||0,b.due||0]);
     }
     const invoiceId=inv.rows[0].id, invoiceNo=inv.rows[0].invoice_no;
+    // Invoice edits are authoritative: reconcile removed items in the same transaction.
+    // Never erase result history, donor metadata, or an approved/saved result.
+    if (b.editing_existing && inv?.rowCount) {
+      if (!Array.isArray(b.items) || b.items.length === 0) {
+        throw new Error('An invoice must retain at least one test');
+      }
+      const requestedIds = [];
+      for (const item of b.items) {
+        let testId = positiveInteger(item.id);
+        if (!testId && item.code) {
+          const match = await client.query('SELECT id FROM tests WHERE code=$1', [String(item.code).trim().toUpperCase()]);
+          testId = match.rows[0]?.id;
+        }
+        if (!testId) throw new Error('Invalid invoice test ID/code');
+        if (requestedIds.includes(testId)) throw new Error('Duplicate test in invoice is not supported');
+        requestedIds.push(testId);
+      }
+      const existing = await client.query(
+        `SELECT it.id,it.test_id,it.crossmatch_donor_details,
+                EXISTS(SELECT 1 FROM test_results tr WHERE tr.invoice_test_id=it.id) AS has_results
+         FROM invoice_tests it WHERE it.invoice_id=$1 FOR UPDATE OF it`, [invoiceId]
+      );
+      const removed = existing.rows.filter(row => !requestedIds.includes(Number(row.test_id)));
+      for (const row of removed) {
+        if (row.has_results || (row.crossmatch_donor_details &&
+            Object.keys(row.crossmatch_donor_details).length > 0)) {
+          throw new Error('Cannot remove a test with saved results or donor information. Contact authorized lab staff for correction.');
+        }
+      }
+      for (const row of removed) {
+        await client.query('DELETE FROM invoice_tests WHERE id=$1 AND invoice_id=$2', [row.id,invoiceId]);
+      }
+      if (removed.length) {
+        await writeAudit(client,req,{
+          action:'REMOVE_TEST',module:'Invoice',entityType:'invoice',entityId:invoiceId,
+          description:'Unused tests removed from existing invoice',
+          oldData:removed.map(row=>({invoice_test_id:row.id,test_id:row.test_id})),
+          newData:{remaining_test_ids:requestedIds}
+        });
+      }
+    }
     for(const item of (b.items||[])){
       // POINT #6 Stage 2A:
       // Invoice may reference an existing Test Master record,
