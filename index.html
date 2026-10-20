@@ -12043,6 +12043,34 @@ body.rayyan-auth-ready #rayyanSessionBar{display:flex}
 
 
 
+
+<!-- RAYYAN V167: REPORT HEADER CLEARANCE + READABLE DEPARTMENT HEADING -->
+<style id="rayyan-v167-report-header-department">
+/* Keep the original letterhead artwork and patient information intact.
+   Clearance is applied before preview pagination measurements. */
+#reportPreview .report-page .letterhead-header { margin-bottom:4mm!important; }
+#reportPreview .report-page .report-meta { margin-top:0!important; }
+/* Department headings are emitted from Test Master as v160-assay-group. */
+#reportPreview .report-page .report-section > .v160-assay-group {
+  font-size:14px!important;
+  font-weight:900!important;
+  line-height:1.22!important;
+  letter-spacing:.5px!important;
+  padding:5px 8px!important;
+  margin:0 0 5px!important;
+}
+@media print {
+  #reportPreview .report-page .letterhead-header { margin-bottom:4mm!important; }
+  #reportPreview .report-page .report-meta { margin-top:0!important; }
+  #reportPreview .report-page .report-section > .v160-assay-group {
+    font-size:13px!important;
+    line-height:1.2!important;
+    padding:4px 7px!important;
+    margin:0 0 4px!important;
+  }
+}
+</style>
+<!-- END RAYYAN V167 -->
 </body></html>`);w.document.close()}
  window.printAccountingSummary=()=>{const rows=$('accCenterRows')?.closest('table')?.outerHTML||'';printDoc('Accounting Summary',`<p><b>Period:</b> ${esc($('accFrom')?.value)} to ${esc($('accTo')?.value)}</p><table><tr><th>Gross</th><th>Discount</th><th>Net</th><th>Collected</th><th>Due</th><th>Invoices</th></tr><tr><td>${esc($('accGross')?.textContent)}</td><td>${esc($('accDiscount')?.textContent)}</td><td>${esc($('accNet')?.textContent)}</td><td>${esc($('accPaid')?.textContent)}</td><td>${esc($('accDue')?.textContent)}</td><td>${esc($('accInvoices')?.textContent)}</td></tr></table><h3>Center-wise Billing</h3>${rows}`)};
  window.loadExpenses=async()=>{dates('expFrom','expTo');if($('expDate')&&!$('expDate').value)$('expDate').value=today();try{const d=await apiRequest('/api/accounting/expenses?from='+encodeURIComponent($('expFrom').value)+'&to='+encodeURIComponent($('expTo').value));$('expenseRows').innerHTML=d.rows.length?d.rows.map(r=>`<tr><td><b>${esc(r.voucher_no)}</b></td><td>${esc(r.expense_date)}</td><td>${esc(r.category)}</td><td>${esc(r.payee||'—')}</td><td>${esc(r.description||'—')}</td><td>${esc(r.payment_mode)}</td><td>${money(r.amount)}</td><td><button class="btn light" onclick='printExpense(${JSON.stringify(r)})'>🖨 Print</button></td></tr>`).join(''):'<tr><td colspan="8" class="muted">No expenses found.</td></tr>'}catch(e){alert(e.message)}};
