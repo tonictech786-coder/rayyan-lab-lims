@@ -3969,7 +3969,7 @@ async function openResultByKey(encoded){
 function v55CloseResult(){document.getElementById('v55ResultWorkspace').classList.remove('open');document.body.style.overflow='';activeRecord=null;renderResultQueue()}
 async function v55GetParams(t){if(v55ParamsCache[t.key])return v55ParamsCache[t.key];if(apiOnline&&!t.id)throw new Error("Invoice test has no database Test Master ID: "+t.name);let p=await getDatabaseParameters(t.id);if(apiOnline&&!p.length)throw new Error("Database parameters missing for "+t.name+"; report blocked to prevent incorrect values.");if(!p.length)p=getTemplate(t.name);return v55ParamsCache[t.key]=p}
 async function v55RenderTabs(){const box=document.getElementById('v55TestTabs');if(!activeRecord||!activeRecord.tests.length){box.innerHTML='<span class="muted">No tests in invoice.</span>';return}box.innerHTML=activeRecord.tests.map((t,i)=>{const st=v55StatusFor(t);return `<button class="v55-test-tab ${i===v55TestIndex?'active':''}" onclick="v55OpenTest(${i})"><i class="v55-dot ${st.c}"></i>${escapeHtml(t.name)} · ${st.label}</button>`}).join('')}
-async function v55OpenTest(i){if(!activeRecord||!activeRecord.tests.length)return;v55TestIndex=Math.max(0,Math.min(i,activeRecord.tests.length-1));const t=activeRecord.tests[v55TestIndex],params=await v55GetParams(t),saved=readResults(),st=v55StatusFor(t);await v55RenderTabs();document.getElementById('v55TestName').textContent=t.name;document.getElementById('v55TestMeta').textContent=`Test ${v55TestIndex+1} of ${activeRecord.tests.length} • ${params.length} parameter${params.length===1?'':'s'}`;document.getElementById('v55CurrentStatus').innerHTML=`<span class="status-pill"><i class="dot ${st.c}"></i>${st.label}</span>`;document.getElementById('v55ResultBody').innerHTML=params.map((p,k)=>{if(p[0]==='__SUBHEADING__')return `<tr class="v57-diff-entry"><td colspan="4">DIFFERENTIAL LEUKOCYTES COUNT:</td></tr>`;const cbcDiffHeading=/^cbc\b/i.test(String(t.name||''))&&/^neutrophils$/i.test(String(p[0]||''))?`<tr class="v57-diff-entry"><td colspan="4">DIFFERENTIAL LEUKOCYTES COUNT:</td></tr>`:'';const sk=t.key+'_'+k,old=saved[sk]?.result||'',f=resultFlag(old,p[2]||'');return `${cbcDiffHeading}<tr><td><b>${escapeHtml(p[0])}</b></td><td>${escapeHtml(p[1]||'—')}</td><td>${escapeHtml(p[2]||'—')}</td><td><div class="v56-result-wrap"><span class="v56-range-arrow ${f==='H'?'high':f==='L'?'low':''}">${f==='H'?'↑':f==='L'?'↓':''}</span><input class="v55-entry" data-key="${escapeHtml(sk)}" data-param="${escapeHtml(p[0])}" data-parameter-id="${escapeHtml(p[3]||'')}" data-ref="${escapeHtml(p[2]||'')}" value="${escapeHtml(old)}" oninput="v55Flag(this)" onkeydown="v55Enter(event,this)"></div></td></tr>`}).join('');document.getElementById('v55Remarks').value=saved[t.key+'__remarks']?.result||'';document.getElementById('v55Status').textContent='';setTimeout(()=>{v140CbcDiffTotal();document.querySelector('#v55ResultBody .v55-entry')?.focus()},50)}
+async function v55OpenTest(i){if(!activeRecord||!activeRecord.tests.length)return;v55TestIndex=Math.max(0,Math.min(i,activeRecord.tests.length-1));const t=activeRecord.tests[v55TestIndex],params=await v55GetParams(t),saved=readResults(),st=v55StatusFor(t);await v55RenderTabs();document.getElementById('v55TestName').textContent=t.name;document.getElementById('v55TestMeta').textContent=`Test ${v55TestIndex+1} of ${activeRecord.tests.length} • ${params.length} parameter${params.length===1?'':'s'}`;document.getElementById('v55CurrentStatus').innerHTML=`<span class="status-pill"><i class="dot ${st.c}"></i>${st.label}</span>`;document.getElementById('v55ResultBody').innerHTML=params.map((p,k)=>{if(p[0]==='__SUBHEADING__')return `<tr class="v57-diff-entry"><td colspan="4">DIFFERENTIAL LEUKOCYTES COUNT:</td></tr>`;const cbcDiffHeading=/^cbc\b/i.test(String(t.name||''))&&/^neutrophils$/i.test(String(p[0]||''))?`<tr class="v57-diff-entry"><td colspan="4">DIFFERENTIAL LEUKOCYTES COUNT:</td></tr>`:'';const sk=t.key+'_'+k,old=saved[sk]?.result||'',f=resultFlag(old,p[2]||'');return `${cbcDiffHeading}<tr><td><b>${escapeHtml(p[0])}</b></td><td>${escapeHtml(p[1]||'—')}</td><td>${escapeHtml(p[2]||'—')}</td><td><div class="v56-result-wrap"><span class="v56-range-arrow ${f==='H'?'high':f==='L'?'low':''}">${f==='H'?'↑':f==='L'?'↓':''}</span><input class="v55-entry" data-key="${escapeHtml(sk)}" data-param="${escapeHtml(p[0])}" data-parameter-id="${escapeHtml(p[3]||'')}" data-ref="${escapeHtml(p[2]||'')}" value="${escapeHtml(old)}" oninput="v55Flag(this)" onkeydown="v55Enter(event,this)"></div></td></tr>`}).join('');if(String(t.name||'').trim().toUpperCase()==='PT / INR'){rayyanInrRecalculate();}rayyanQualitativeEntry();document.getElementById('v55Remarks').value=saved[t.key+'__remarks']?.result||'';document.getElementById('v55Status').textContent='';setTimeout(()=>{v140CbcDiffTotal();document.querySelector('#v55ResultBody .v55-entry')?.focus()},50)}
 function v140CbcDiffTotal(){
  const box=document.getElementById('v140CbcDiffTotal');
  if(!box)return;
@@ -4012,7 +4012,7 @@ function v140CbcDiffTotal(){
    : '#475569';
 }
 
-function v55Flag(el){v140CbcDiffTotal();const f=resultFlag(el.value,el.dataset.ref)||'';const a=el.closest('.v56-result-wrap')?.querySelector('.v56-range-arrow');if(a){a.textContent=f==='H'?'↑':f==='L'?'↓':'';a.className='v56-range-arrow '+(f==='H'?'high':f==='L'?'low':'')}}
+function v55Flag(el){rayyanInrRecalculate(el);v140CbcDiffTotal();const f=resultFlag(el.value,el.dataset.ref)||'';const a=el.closest('.v56-result-wrap')?.querySelector('.v56-range-arrow');if(a){a.textContent=f==='H'?'↑':f==='L'?'↓':'';a.className='v56-range-arrow '+(f==='H'?'high':f==='L'?'low':'')}}
 function v55Enter(e,el){if(e.key!=='Enter')return;e.preventDefault();const a=[...document.querySelectorAll('#v55ResultBody .v55-entry')],i=a.indexOf(el);if(i>=0&&i<a.length-1){a[i+1].focus();a[i+1].select()}else v55SaveCurrent()}
 function v55StoreCurrent(status){if(!activeRecord)return false;const t=activeRecord.tests[v55TestIndex],store=readResults();document.querySelectorAll('#v55ResultBody .v55-entry').forEach(el=>{const val=el.value.trim();if(val)store[el.dataset.key]={status:status||'saved',result:val,param:el.dataset.param,ref:el.dataset.ref};else if(store[el.dataset.key])delete store[el.dataset.key]});const rem=document.getElementById('v55Remarks').value.trim();if(rem)store[t.key+'__remarks']={status:status||'saved',result:rem,param:'Remarks',ref:''};localStorage.setItem('ryl_result_records',JSON.stringify(store));return true}
 async function v55SaveCurrent(){if(!v55StoreCurrent('saved'))return;renderResultQueue();const last=v55TestIndex>=activeRecord.tests.length-1;document.getElementById('v55Status').textContent=last?'🟡 All tests reached. Returning to first test for review.':'🟡 Test saved. Opening next test…';await v55OpenTest(last?0:v55TestIndex+1)}
@@ -12042,6 +12042,7 @@ body.rayyan-auth-ready #rayyanSessionBar{display:flex}
 
 
 
+
 </body></html>`);w.document.close()}
  window.printAccountingSummary=()=>{const rows=$('accCenterRows')?.closest('table')?.outerHTML||'';printDoc('Accounting Summary',`<p><b>Period:</b> ${esc($('accFrom')?.value)} to ${esc($('accTo')?.value)}</p><table><tr><th>Gross</th><th>Discount</th><th>Net</th><th>Collected</th><th>Due</th><th>Invoices</th></tr><tr><td>${esc($('accGross')?.textContent)}</td><td>${esc($('accDiscount')?.textContent)}</td><td>${esc($('accNet')?.textContent)}</td><td>${esc($('accPaid')?.textContent)}</td><td>${esc($('accDue')?.textContent)}</td><td>${esc($('accInvoices')?.textContent)}</td></tr></table><h3>Center-wise Billing</h3>${rows}`)};
  window.loadExpenses=async()=>{dates('expFrom','expTo');if($('expDate')&&!$('expDate').value)$('expDate').value=today();try{const d=await apiRequest('/api/accounting/expenses?from='+encodeURIComponent($('expFrom').value)+'&to='+encodeURIComponent($('expTo').value));$('expenseRows').innerHTML=d.rows.length?d.rows.map(r=>`<tr><td><b>${esc(r.voucher_no)}</b></td><td>${esc(r.expense_date)}</td><td>${esc(r.category)}</td><td>${esc(r.payee||'—')}</td><td>${esc(r.description||'—')}</td><td>${esc(r.payment_mode)}</td><td>${money(r.amount)}</td><td><button class="btn light" onclick='printExpense(${JSON.stringify(r)})'>🖨 Print</button></td></tr>`).join(''):'<tr><td colspan="8" class="muted">No expenses found.</td></tr>'}catch(e){alert(e.message)}};
@@ -12499,6 +12500,50 @@ function printProReport(key){const d=proReportData[key];if(!d)return alert('Plea
  async function reset(id){const password=prompt('Enter a NEW password (12+ characters). Do not share it in chat.');if(password===null)return;if(password.length<12){status('Password must be at least 12 characters');return}try{await apiRequest('/api/doctor-portal/accounts/'+id+'/password',{method:'PATCH',body:JSON.stringify({password})});status('Password reset. Previous doctor sessions revoked.')}catch(e){status('Password reset failed: '+e.message)}}
  window.rayyanDoctorAdmin={open,close,refresh,create,toggle,reset};
 })();
+</script>
+<style id="rayyan-coag-serology-prominence-20261020">
+/* Only Results Entry and report parameters: keep existing A4 page geometry intact. */
+#v55ResultBody td:first-child b{font-size:13px;font-weight:800;color:#173f5f}
+#v55ResultBody .v55-entry{font-size:15px;font-weight:750;min-height:34px}
+#v55ResultBody .v55-entry.rayyan-inr-auto{background:#eef6ff;color:#123f72;font-weight:900}
+#v55ResultBody .v55-entry.rayyan-screening-choice{font-weight:900;color:#123f72}
+.report-page .letterhead-header{margin-bottom:2mm!important}
+.report-page .report-meta{margin-top:1mm!important}
+@media print{.report-page .letterhead-header{margin-bottom:2mm!important}.report-page .report-meta{margin-top:1mm!important}}
+</style>
+<script id="rayyan-coag-serology-logic-20261020">
+/* Values supplied by lab: MNPT=13.5 sec, ISI=1.0. Confirm against reagent lot SOP before clinical approval. */
+const RAYYAN_COAG_CONFIG=Object.freeze({mnpt:13.5,isi:1.0});
+function rayyanInrRecalculate(changed){
+ const t=typeof activeRecord!=='undefined'&&activeRecord?.tests?.[v55TestIndex];
+ if(!t||!/^(PT\s*\/\s*INR|PTINR)$/i.test(String(t.name||t.code||'')))return;
+ const inputs=[...document.querySelectorAll('#v55ResultBody .v55-entry')];
+ const pt=inputs.find(x=>/^(prothrombin time(?:\s*\(pt\))?|patient pt|pt)$/i.test(String(x.dataset.param||'').trim()));
+ const inr=inputs.find(x=>/^inr$/i.test(String(x.dataset.param||'').trim()));
+ if(!pt||!inr)return;
+ inr.readOnly=true;inr.classList.add('rayyan-inr-auto');inr.title='Auto-calculated from patient PT; MNPT 13.5 sec / ISI 1.0. Verify reagent calibration.';
+ const raw=pt.value.trim();const n=Number(raw);
+ const calculated=raw!==''&&Number.isFinite(n)&&n>0&&RAYYAN_COAG_CONFIG.mnpt>0&&RAYYAN_COAG_CONFIG.isi>0
+   ?Math.pow(n/RAYYAN_COAG_CONFIG.mnpt,RAYYAN_COAG_CONFIG.isi).toFixed(2):'';
+ if(inr.value!==calculated){inr.value=calculated;inr.dispatchEvent(new Event('change',{bubbles:true}));}
+}
+function rayyanQualitativeEntry(){
+ const t=typeof activeRecord!=='undefined'&&activeRecord?.tests?.[v55TestIndex];
+ if(!t||!/^(H\.?\s*pylori screening)$/i.test(String(t.name||'')))return;
+ document.querySelectorAll('#v55ResultBody .v55-entry').forEach(input=>{
+  if(!/^(screening result|h\.?\s*pylori screening)$/i.test(String(input.dataset.param||'')))return;
+  input.classList.add('rayyan-screening-choice');
+  const listId='rayyan-hp-screening-options';
+  if(!document.getElementById(listId)){
+   const list=document.createElement('datalist');list.id=listId;
+   ['Negative','Positive'].forEach(v=>{const opt=document.createElement('option');opt.value=v;list.appendChild(opt)});
+   document.body.appendChild(list);
+  }
+  input.setAttribute('list',listId);
+  input.setAttribute('placeholder','Select Negative or Positive');
+  input.addEventListener('change',()=>{const val=input.value.trim().toLowerCase();if(val==='negative'||val==='positive')input.value=val[0].toUpperCase()+val.slice(1);});
+ });
+}
 </script>
 </body>
 </html>
