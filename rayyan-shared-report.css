@@ -1020,3 +1020,50 @@ body *{visibility:hidden!important}
     position:relative!important; z-index:2!important;
   }
 }
+
+/* 2026-10-20 Doctor Portal-only: Main Lab table/heading alignment and
+   vector QR scan legibility. This block intentionally does not change
+   A4 page sizing, pagination, login, report data, or print controls. */
+#reportPreview .report-section > h3 {
+  margin:0!important;
+  padding:5px 8px!important;
+  min-height:0!important;
+  font-size:12px!important;
+  line-height:1.2!important;
+  font-weight:800!important;
+  background:#fff!important;
+  border:1px solid #c5d0db!important;
+  border-left:4px solid #244f7d!important;
+  border-bottom:0!important;
+}
+#reportPreview .report-section .result-table-wrap {margin-top:0!important;}
+#reportPreview .report-section .integrated-result-table {margin-top:0!important;}
+#reportPreview .report-section .integrated-result-table th {
+  background:#fff!important;
+  font-weight:800!important;
+  border-color:#c5d0db!important;
+}
+/* QR stays an SVG vector; the increased physical size and no extra
+   border/padding preserve its encoded modules and existing quiet zone. */
+#reportPreview .patient-qr img {
+  width:28mm!important;
+  height:28mm!important;
+  min-width:28mm!important;
+  object-fit:contain!important;
+  image-rendering:auto!important;
+  padding:0!important;
+  border:0!important;
+  background:#fff!important;
+}
+#reportPreview .patient-qr {overflow:visible!important;}
+@media print {
+  #reportPreview .patient-qr img {
+    width:28mm!important;
+    height:28mm!important;
+    min-width:28mm!important;
+    padding:0!important;
+    border:0!important;
+    print-color-adjust:exact!important;
+    -webkit-print-color-adjust:exact!important;
+  }
+}
