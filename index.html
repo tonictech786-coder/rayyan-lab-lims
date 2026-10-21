@@ -8418,10 +8418,15 @@ new MutationObserver(v104Launcher).observe(document.body,{childList:true,subtree
   };
   let last=anchor;
   fields.forEach(f=>{const tr=mk(...f);last.insertAdjacentElement('afterend',tr);last=tr});
-  body.querySelectorAll('.v106-extra').forEach(el=>el.addEventListener('change',save));
+  body.querySelectorAll('.v106-extra').forEach(el=>{el.addEventListener('change',save);el.addEventListener('input',save)});
  }
  function save(e){const el=e.target,label=el.dataset.label,mr=activeRecord?.mr||activeRecord?.patientData?.mr||'';localStorage.setItem('rayyan_v106_xm__'+(activeRecord?.invoiceNo||'')+'__'+label,JSON.stringify(el.value||''))}
- function val(label){try{const mr=activeRecord?.mr||activeRecord?.patientData?.mr||'';return JSON.parse(localStorage.getItem('rayyan_v106_xm__'+(activeRecord?.invoiceNo||'')+'__'+label)||'null')||''}catch(e){return ''}}
+ function val(label){
+  // Read current entry first; it may not have lost focus before Preview is opened.
+  const live=[...document.querySelectorAll('#v55ResultBody .v106-extra')].find(el=>el.dataset.label===label);
+  if(live && isXM())return String(live.value||'');
+  try{return String(JSON.parse(localStorage.getItem('rayyan_v106_xm__'+(activeRecord?.invoiceNo||'')+'__'+label)||'null')||'')}catch(e){return ''}
+ }
  const o=window.v55OpenTest;if(typeof o==='function')window.v55OpenTest=async function(i){const r=await o(i);setTimeout(add,20);return r};
  new MutationObserver(()=>setTimeout(add,20)).observe(document.body,{childList:true,subtree:true});
  window.v106XMExtra={add,val};
@@ -8432,7 +8437,16 @@ new MutationObserver(v104Launcher).observe(document.body,{childList:true,subtree
 (function(){
  const E=s=>typeof escapeHtml==='function'?escapeHtml(String(s??'')):String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  function arr(t){const s=readResults();return Object.keys(s).filter(k=>k.startsWith(t.key+'_')&&k!==t.key+'__remarks').map(k=>s[k])}
- function g(t,p){return String(arr(t).find(x=>String(x?.param||'').trim().toUpperCase()===p)?.result||'').trim()}
+ function g(t,p){
+  const saved=String(arr(t).find(x=>String(x?.param||'').trim().toUpperCase()===p)?.result||'').trim();
+  // If this invoice/test is open, capture its currently entered value too.
+  if(/^Blood Transfusion Crossmatch$/i.test(String(document.getElementById('v55TestName')?.textContent||'').trim()) &&
+     activeRecord?.tests?.[typeof v55TestIndex==='number'?v55TestIndex:0]?.key===t.key){
+   const live=[...document.querySelectorAll('#v55ResultBody .v55-entry')].find(el=>String(el.dataset.param||'').trim().toUpperCase()===p);
+   if(live)return String(live.value||'').trim();
+  }
+  return saved;
+ }
  function x(label){return String(window.v106XMExtra?.val(label)||'').trim()}
  function patient(){const p=activeRecord?.patientData||{};return {name:p.name||p.patientName||activeRecord?.name||'—',mr:p.mr||activeRecord?.mr||'—',age:p.age||'—',gender:p.gender||'—'}}
  function aboOK(p,d){const m={O:['O'],A:['A','O'],B:['B','O'],AB:['AB','A','B','O']};return !!m[String(p).toUpperCase()]?.includes(String(d).toUpperCase())}
