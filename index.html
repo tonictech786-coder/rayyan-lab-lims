@@ -8393,6 +8393,26 @@ new MutationObserver(v104Launcher).observe(document.body,{childList:true,subtree
  .xm-simple .xm-final small{font-size:10px!important}
  .xm-simple .xm-caution{font-size:9px!important;margin-top:8px!important}
 }
+
+/* Crossmatch only: two-column lower panels, compact one-page layout. */
+.xm-simple .xm-lower{margin-top:9px;align-items:stretch}
+.xm-simple .xm-lower .xm-screen th{width:62%!important}
+.xm-simple .xm-lower .xm-screen th,.xm-simple .xm-lower .xm-screen td{padding:6px 7px!important}
+.xm-simple .xm-lower .xm-final{margin:5px 7px 8px;padding:6px 7px}
+.xm-simple .xm-lower .xm-final>div{font-size:11px}
+.xm-simple .xm-lower .xm-final strong{font-size:16px;line-height:1.2}
+.xm-simple .xm-lower .xm-final small{font-size:9px;line-height:1.2}
+.xm-simple .xm-card th,.xm-simple .xm-card td{padding-top:6px!important;padding-bottom:6px!important}
+.xm-simple .xm-caution{margin-top:5px}
+@media print{
+ .xm-simple .xm-lower{margin-top:6px!important}
+ .xm-simple .xm-lower .xm-screen th,.xm-simple .xm-lower .xm-screen td{padding:4px 6px!important;font-size:10px!important}
+ .xm-simple .xm-card th,.xm-simple .xm-card td{padding-top:4px!important;padding-bottom:4px!important}
+ .xm-simple .xm-lower .xm-final{margin:4px 5px 6px!important;padding:4px 5px!important}
+ .xm-simple .xm-lower .xm-final strong{font-size:14px!important}
+ .xm-simple .xm-lower .xm-final small{font-size:8px!important}
+ .xm-simple .xm-caution{font-size:8px!important;margin-top:4px!important}
+}
 </style>
 <script id="v106-crossmatch-entry">
 (function(){
@@ -8504,21 +8524,22 @@ new MutationObserver(v104Launcher).observe(document.body,{childList:true,subtree
   const complete=!!(donor.name&&unit&&pA&&pR&&dA&&dR&&tti.every(([,v])=>/^(negative|non-reactive)$/i.test(v))&&phases.every(([,v])=>/^(negative|positive)$/i.test(v)));
   const screeningReactive=tti.some(([,v])=>/^(positive|reactive)$/i.test(v));
   const incompatible=positive||badGroup;
-  const state=incompatible?'INCOMPATIBLE':complete?'SEROLOGICALLY COMPATIBLE':'PENDING / INCOMPLETE';
-  const cls=incompatible?'bad':complete?'ok':'pending';
-  const note=incompatible?'Review incompatible findings. Do not release automatically.':complete?'Requires authorized review and release under the validated transfusion SOP.':'Donor details, screening or required crossmatch results are incomplete.';
+  const state=incompatible?'INCOMPATIBLE':screeningReactive?'SCREENING REACTIVE — REVIEW REQUIRED':complete?'SEROLOGICALLY COMPATIBLE':'PENDING / INCOMPLETE';
+  const cls=incompatible||screeningReactive?'bad':complete?'ok':'pending';
+  const note=incompatible?'Review incompatible findings. Do not release automatically.':screeningReactive?'Reactive screening requires authorized review; do not release automatically.':complete?'Requires authorized review and release under the validated transfusion SOP.':'Donor details, screening or required crossmatch results are incomplete.';
   const cell=(k,v)=>`<tr><th>${E(k)}</th><td>${E(v||'—')}</td></tr>`;
   const ttirows=tti.map(([k,v])=>`<tr><th>${E(k)}</th><td class="${/^(negative|non-reactive)$/i.test(v)?'xm-ok':/^(positive|reactive)$/i.test(v)?'xm-bad':''}">${E(v||'—')}</td></tr>`).join('');
   const phaseRows=phases.map(([k,v])=>`<tr><th>${E(k)}</th><td class="${/^negative$/i.test(v)?'xm-ok':/^positive$/i.test(v)?'xm-bad':''}">${E(v||'—')}</td></tr>`).join('');
   return `<div class="xm-simple">
    <div class="xm-title">BLOOD CROSSMATCH REPORT</div>
    <div class="xm-two">
-    <section class="xm-card"><h3>PATIENT INFORMATION</h3><table>${cell('Patient Name',p.name)}${cell('MR Number',p.mr)}${cell('Age / Gender',`${p.age} / ${p.gender}`)}${cell('Blood Group',pA&&pR?`${pA} ${/^pos/i.test(pR)?'+':/^neg/i.test(pR)?'−':pR}`:'—')}</table></section>
-    <section class="xm-card"><h3>DONOR INFORMATION</h3><table>${cell('Donor Name / ID',donor.name)}${cell('Bag / Unit No.',unit)}${cell('Age / Gender',donor.age||donor.gender?`${donor.age||'—'} / ${donor.gender||'—'}`:'—')}${cell('Collection Date',donor.date)}${cell('Blood Group',dA&&dR?`${dA} ${/^pos/i.test(dR)?'+':/^neg/i.test(dR)?'−':dR}`:'—')}</table></section>
+    <section class="xm-card"><h3>PATIENT INFORMATION</h3><table>${cell('Patient Name',p.name)}${cell('MR Number',p.mr)}${cell('Age / Gender',`${p.age} / ${p.gender}`)}${cell('Blood Group',pA||'—')}${cell('Rh(D)',pR||'—')}</table></section>
+    <section class="xm-card"><h3>DONOR INFORMATION</h3><table>${cell('Donor Name / ID',donor.name)}${cell('Bag / Unit No.',unit)}${cell('Age / Gender',donor.age||donor.gender?`${donor.age||'—'} / ${donor.gender||'—'}`:'—')}${cell('Collection Date',donor.date)}${cell('Blood Group',dA||'—')}${cell('Rh(D)',dR||'—')}</table></section>
    </div>
-   <section class="xm-card xm-wide"><h3>DONOR SCREENING</h3><table class="xm-screen"><thead><tr><th>SCREENING TEST</th><th>RESULT</th></tr></thead><tbody>${ttirows}</tbody></table></section>
-   <section class="xm-card xm-wide"><h3>CROSSMATCH / COMPATIBILITY</h3><table class="xm-screen"><thead><tr><th>TEST</th><th>RESULT</th></tr></thead><tbody>${phaseRows}<tr><th>Minor Crossmatch (if required)</th><td>${E(minor||'—')}</td></tr></tbody></table></section>
-   <div class="xm-final ${cls}"><div>FINAL COMPATIBILITY RESULT</div><strong>${E(state)}</strong><small>${E(note)}</small></div>
+   <div class="xm-two xm-lower">
+    <section class="xm-card"><h3>DONOR SCREENING</h3><table class="xm-screen"><thead><tr><th>SCREENING TEST</th><th>RESULT</th></tr></thead><tbody>${ttirows}</tbody></table></section>
+    <section class="xm-card"><h3>CROSSMATCH / COMPATIBILITY</h3><table class="xm-screen"><thead><tr><th>TEST</th><th>RESULT</th></tr></thead><tbody>${phaseRows}<tr><th>Minor Crossmatch</th><td>${E(minor||'—')}</td></tr></tbody></table><div class="xm-final ${cls}"><div>FINAL COMPATIBILITY RESULT</div><strong>${E(state)}</strong><small>${E(note)}</small></div></section>
+   </div>
    <p class="xm-caution">Compatibility status is decision support only. Verify patient and donor identity, required screening and testing; blood release requires authorized review under the laboratory transfusion SOP.</p>
   </div>`;
  }
