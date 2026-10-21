@@ -8396,40 +8396,81 @@ new MutationObserver(v104Launcher).observe(document.body,{childList:true,subtree
 </style>
 <script id="v106-crossmatch-entry">
 (function(){
- /* add donor demographics + manual donor TTI fields to existing Crossmatch test UI without DB schema changes */
- const fields=[
-  ['Donor Name / ID',''],['Donor Age',''],['Donor Gender','Male / Female'],['Donor Date of Collection',''],
-  ['HBsAg','Negative / Positive'],['Anti-HCV','Negative / Positive'],['HIV 1 & 2','Negative / Positive'],['VDRL','Negative / Positive']
- ];
- function isXM(){return /^Blood Transfusion Crossmatch$/i.test((document.getElementById('v55TestName')?.textContent||'').trim())}
+ const fields=[['Donor Name / ID',''],['Donor Age',''],['Donor Gender','Male / Female'],['Donor Date of Collection',''],['HBsAg','Negative / Positive'],['Anti-HCV','Negative / Positive'],['HIV 1 & 2','Negative / Positive'],['VDRL','Negative / Positive']];
+ const cache=new Map();
+ const labels=fields.map(f=>f[0]);
+ const invoice=()=>String(activeRecord?.invoiceNo||'');
+ const isXM=()=>/^Blood Transfusion Crossmatch$/i.test(String(document.getElementById('v55TestName')?.textContent||'').trim());
+ const key=(inv,label)=>'rayyan_v106_xm__'+inv+'__'+label;
+ function remembered(inv,label){
+   if(!inv)return '';
+   if(cache.has(inv)&&Object.prototype.hasOwnProperty.call(cache.get(inv),label))return cache.get(inv)[label];
+   try{return String(JSON.parse(localStorage.getItem(key(inv,label))||'null')||'')}catch(e){return ''}
+ }
+ function remember(inv,label,value){
+   if(!inv||!labels.includes(label))return;
+   const entry=cache.get(inv)||{};entry[label]=String(value??'');cache.set(inv,entry);
+   try{localStorage.setItem(key(inv,label),JSON.stringify(entry[label]))}catch(e){console.warn('Crossmatch local cache unavailable',e)}
+ }
+ function snapshot(){
+   if(!isXM())return;
+   const inv=invoice();if(!inv)return;
+   document.querySelectorAll('#v55ResultBody .v106-extra').forEach(el=>remember(inv,el.dataset.label,el.value));
+ }
  function add(){
-  if(!isXM())return;
-  const body=document.getElementById('v55ResultBody');if(!body||body.dataset.v106added)return;
-  body.dataset.v106added='1';
-  const rows=[...body.querySelectorAll('tr')]; const anchor=rows.find(r=>(r.textContent||'').toUpperCase().includes('DONOR UNIT / BAG NO.'));
-  if(!anchor)return;
-  const mk=(label,opts)=>{
-   const tr=document.createElement('tr');tr.className='v106-extra-row';
-   const key='v106_'+label.replace(/\W+/g,'_').toLowerCase();
-   const saved=(()=>{try{return JSON.parse(localStorage.getItem('rayyan_v106_xm__'+(activeRecord?.invoiceNo||'')+'__'+label)||'null')||''}catch(e){return ''}})();
-   let input=opts?`<select class="v106-extra" data-label="${label}"><option value="">Select...</option>${opts.split(' / ').map(x=>`<option ${saved===x?'selected':''}>${x}</option>`).join('')}</select>`:`<input class="v106-extra" data-label="${label}" value="${String(saved).replace(/"/g,'&quot;')}">`;
-   tr.innerHTML=`<td><b>${label}</b></td><td>—</td><td>${opts||'Enter value'}</td><td>${input}</td>`;
-   return tr;
-  };
-  let last=anchor;
-  fields.forEach(f=>{const tr=mk(...f);last.insertAdjacentElement('afterend',tr);last=tr});
-  body.querySelectorAll('.v106-extra').forEach(el=>{el.addEventListener('change',save);el.addEventListener('input',save)});
+   if(!isXM())return;
+   const body=document.getElementById('v55ResultBody');if(!body)return;
+   const anchor=[...body.querySelectorAll('tr')].find(r=>String(r.textContent||'').toUpperCase().includes('DONOR UNIT / BAG NO.'));
+   if(!anchor)return;
+   const inv=invoice();
+   if(!inv)return;
+   const existing=[...body.querySelectorAll('tr.v106-extra-row')];
+   if(existing.length===fields.length&&existing.every((r,i)=>r.querySelector('.v106-extra')?.dataset.label===fields[i][0]))return;
+   existing.forEach(r=>r.remove());
+   let last=anchor;
+   for(const [label,opts] of fields){
+     const tr=document.createElement('tr');tr.className='v106-extra-row';
+     tr.innerHTML='<td><b></b></td><td>—</td><td></td><td></td>';
+     tr.children[0].querySelector('b').textContent=label;
+     tr.children[2].textContent=opts||'Enter value';
+     const el=document.createElement(opts?'select':'input');el.className='v106-extra';el.dataset.label=label;
+     if(opts){
+       const blank=document.createElement('option');blank.value='';blank.textContent='Select...';el.append(blank);
+       opts.split(' / ').forEach(v=>{const o=document.createElement('option');o.value=v;o.textContent=v;el.append(o)});
+     }else el.type='text';
+     el.value=remembered(inv,label);
+     el.addEventListener('input',()=>remember(inv,label,el.value));
+     el.addEventListener('change',()=>remember(inv,label,el.value));
+     tr.children[3].append(el);last.insertAdjacentElement('afterend',tr);last=tr;
+   }
  }
- function save(e){const el=e.target,label=el.dataset.label,mr=activeRecord?.mr||activeRecord?.patientData?.mr||'';localStorage.setItem('rayyan_v106_xm__'+(activeRecord?.invoiceNo||'')+'__'+label,JSON.stringify(el.value||''))}
  function val(label){
-  // Read current entry first; it may not have lost focus before Preview is opened.
-  const live=[...document.querySelectorAll('#v55ResultBody .v106-extra')].find(el=>el.dataset.label===label);
-  if(live && isXM())return String(live.value||'');
-  try{return String(JSON.parse(localStorage.getItem('rayyan_v106_xm__'+(activeRecord?.invoiceNo||'')+'__'+label)||'null')||'')}catch(e){return ''}
+   if(isXM()){
+     const live=[...document.querySelectorAll('#v55ResultBody .v106-extra')].find(el=>el.dataset.label===label);
+     if(live)return String(live.value||'');
+   }
+   return remembered(invoice(),label);
  }
- const o=window.v55OpenTest;if(typeof o==='function')window.v55OpenTest=async function(i){const r=await o(i);setTimeout(add,20);return r};
- new MutationObserver(()=>setTimeout(add,20)).observe(document.body,{childList:true,subtree:true});
- window.v106XMExtra={add,val};
+ function hydrate(inv,meta){
+   if(!inv||!meta||typeof meta!=='object')return;
+   for(const label of labels){if(Object.prototype.hasOwnProperty.call(meta,label))remember(inv,label,meta[label]);}
+   if(inv===invoice()){
+     document.querySelectorAll('#v55ResultBody .v106-extra').forEach(el=>{
+       if(Object.prototype.hasOwnProperty.call(meta,el.dataset.label))el.value=remembered(inv,el.dataset.label);
+     });
+   }
+ }
+ // Re-render can replace tbody contents; always restore after opening a test.
+ const previous=window.v55OpenTest;
+ if(typeof previous==='function')window.v55OpenTest=async function(i){snapshot();const r=await previous.apply(this,arguments);add();return r};
+ function observe(){
+   const body=document.getElementById('v55ResultBody');if(!body)return;
+   let pending=false;new MutationObserver(()=>{
+     if(pending)return;pending=true;queueMicrotask(()=>{pending=false;add()});
+   }).observe(body,{childList:true});add();
+ }
+ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',observe,{once:true});else observe();
+ window.v106XMExtra={add,val,snapshot,hydrate,details:()=>Object.fromEntries(labels.map(label=>[label,val(label)]))};
 })();
 </script>
 
@@ -8461,6 +8502,7 @@ new MutationObserver(v104Launcher).observe(document.body,{childList:true,subtree
   const badGroup=!!(pA&&pR&&dA&&dR)&&(!aboOK(pA,dA)||!rhOK(pR,dR));
   // Conservative display only: never authorize transfusion from frontend-calculated status.
   const complete=!!(donor.name&&unit&&pA&&pR&&dA&&dR&&tti.every(([,v])=>/^(negative|non-reactive)$/i.test(v))&&phases.every(([,v])=>/^(negative|positive)$/i.test(v)));
+  const screeningReactive=tti.some(([,v])=>/^(positive|reactive)$/i.test(v));
   const incompatible=positive||badGroup;
   const state=incompatible?'INCOMPATIBLE':complete?'SEROLOGICALLY COMPATIBLE':'PENDING / INCOMPLETE';
   const cls=incompatible?'bad':complete?'ok':'pending';
@@ -10041,11 +10083,9 @@ body.rayyan-auth-ready #rayyanSessionBar{display:flex}
       const donors=await apiRequest('/api/results/'+encodeURIComponent(record.invoiceNo)+'/crossmatch-donors');
       const meta=(donors?.donors||[]).find(x=>x.crossmatch_donor_details)?.crossmatch_donor_details;
       const labels=['Donor Name / ID','Donor Age','Donor Gender','Donor Date of Collection','HBsAg','Anti-HCV','HIV 1 & 2','VDRL'];
-      for(const label of labels){
-        const key='rayyan_v106_xm__'+record.invoiceNo+'__'+label;
-        // Never substitute old MR-scoped data for a different invoice.
-        localStorage.setItem(key,JSON.stringify(String(meta?.[label]||'')));
-      }
+      // The API may return no metadata for older results; absence is not an instruction
+      // to erase currently entered values. Hydrate only keys actually returned.
+      if(meta && typeof meta==='object')window.v106XMExtra?.hydrate(record.invoiceNo,meta);
     }
     writeStore(store);
   }
@@ -10149,9 +10189,7 @@ body.rayyan-auth-ready #rayyanSessionBar{display:flex}
     if(!activeRecord?.invoiceNo || !t?.id)throw new Error(`Database test mapping missing for ${t?.name||'this test'}.`);
     const response=await apiRequest(`/api/results/${encodeURIComponent(activeRecord.invoiceNo)}/tests/${encodeURIComponent(t.id)}`,{
       method:'PUT',body:JSON.stringify({status,results,remarks:String(remarks??'').trim(),reperform:options.reperform===true,
-        ...(/^Blood Transfusion Crossmatch$/i.test(String(t.name||'')) ? {crossmatchDonorDetails:Object.fromEntries(
-          ['Donor Name / ID','Donor Age','Donor Gender','Donor Date of Collection','HBsAg','Anti-HCV','HIV 1 & 2','VDRL']
-          .map(label=>[label,String(document.querySelector('#v55ResultBody .v106-extra[data-label="'+label+'"]')?.value ?? window.v106XMExtra?.val(label) ?? '')]))} : {})})
+        ...(/^Blood Transfusion Crossmatch$/i.test(String(t.name||'')) ? {crossmatchDonorDetails:(window.v106XMExtra?.snapshot(),window.v106XMExtra?.details()||{})} : {})})
     });
     if(response?.ok!==true || response?.verified!==true || response?.status!==status ||
        Number(response?.saved_results)!==results.length){
