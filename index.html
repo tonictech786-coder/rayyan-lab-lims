@@ -929,7 +929,7 @@ main{width:100%!important;max-width:1500px;margin:0 auto;padding:22px!important}
 </nav></aside>
 <main>
 <section class="page active" id="dashboard">
-<h1>Dashboard</h1><div class="stats">
+<h1>Dashboard <button class="btn light no-print" onclick="rayyanRefreshTodayDashboard()" style="font-size:12px;vertical-align:middle">↻ Refresh</button></h1><div id="rayyanDashDate" class="muted" style="margin:-7px 0 12px">Loading live daily totals…</div><div class="stats">
 <div class="stat">Patients Today<b id="patientsCount">0</b></div><div class="stat">Invoices Today<b id="invoiceCount">0</b></div>
 <div class="stat">Paid Today<b>Rs. <span id="paidCount">0</span></b></div><div class="stat">Due Today<b>Rs. <span id="dueCount">0</span></b></div>
 </div>
@@ -1311,6 +1311,7 @@ function page(id,btn){
   if(id==="critical-results" && typeof loadCriticalResults==="function"){
    loadCriticalResults(false);
  }
+ if(id==="dashboard" && typeof rayyanRefreshTodayDashboard==="function") rayyanRefreshTodayDashboard();
  if(id==="accounting" && typeof loadAccountingDashboard==="function"){
    loadAccountingDashboard(false);
  }
@@ -1325,7 +1326,7 @@ function page(id,btn){
 document.getElementById("menu").addEventListener("click",e=>{const b=e.target.closest("button");if(b)page(b.dataset.page,b)});
 document.querySelectorAll("[data-page='settings']").forEach(b=>b.addEventListener("click",()=>page("settings")));
 
-function renderPatients(){let tb=document.getElementById("patientTable");if(tb){tb.innerHTML="";patients.forEach(p=>{let tr=document.createElement("tr");tr.innerHTML="<td>"+p.mr+"</td><td>"+p.name+"</td><td>"+p.phone+"</td><td>"+p.doctor+"</td>";tb.appendChild(tr)})}const c=document.getElementById("patientsCount");if(c)c.textContent=patients.length}
+function renderPatients(){let tb=document.getElementById("patientTable");if(tb){tb.innerHTML="";patients.forEach(p=>{let tr=document.createElement("tr");tr.innerHTML="<td>"+p.mr+"</td><td>"+p.name+"</td><td>"+p.phone+"</td><td>"+p.doctor+"</td>";tb.appendChild(tr)})}const c=document.getElementById("patientsCount");if(c && !apiOnline)c.textContent=readPatients().filter(p=>localDateOnly(p.regDate||p.createdAt)===localDateOnly(new Date())).length}
 function newPatient(){setMR();if(document.getElementById("patientTitle"))document.getElementById("patientTitle").value="";document.getElementById("patientName").value="";document.getElementById("father").value="";document.getElementById("age").value="";document.getElementById("phone").value="";document.getElementById("cnic").value="";document.getElementById("doctor").value=""}
 document.getElementById("newPatient").onclick=newPatient;
 
@@ -1583,7 +1584,7 @@ async function saveInvoiceWorkflow(action='save'){
  if(editingExistingInvoice){ const idx=invoices.findIndex(x=>x.invoiceNo===invNo); if(idx>=0) invoices[idx]={...invoices[idx],...localInv}; else invoices.push(localInv); }
  else {invoices.push(localInv); invoiceCounter++; localStorage.setItem("ryl_inv",invoiceCounter);}
  document.getElementById("invoiceMR").value=mr; document.getElementById("invoicePatient").value=p.name; document.getElementById("invoicePatientInfo").innerHTML=patientInfoHtml(p,invNo); localStorage.setItem("ryl_invoices",JSON.stringify(invoices));
- document.getElementById("invoiceCount").textContent=invoices.filter(x=>localDateOnly(x.createdAt)===localDateOnly(new Date())).length; document.getElementById("paidCount").textContent=paid; document.getElementById("dueCount").textContent=due; renderPatients(); if(typeof buildConnectedQueue==="function") buildConnectedQueue();
+ if(!apiOnline){document.getElementById("invoiceCount").textContent=invoices.filter(x=>localDateOnly(x.createdAt)===localDateOnly(new Date())).length; document.getElementById("paidCount").textContent="—"; document.getElementById("dueCount").textContent="—";} renderPatients(); if(apiOnline && typeof rayyanRefreshTodayDashboard==="function")rayyanRefreshTodayDashboard(); if(typeof buildConnectedQueue==="function") buildConnectedQueue();
  editingExistingInvoice=false; editingInvoiceOriginal=null; document.getElementById("saveInvoice").textContent="💾 Save"; const badge=document.getElementById("invoiceEditBadge"); if(badge)badge.textContent="";
  if(action==='print') document.getElementById('printInvoiceBtn')?.click();
  if(action==='whatsapp') sendInvoiceWhatsApp(invNo,p,items,net,due);
@@ -12289,6 +12290,7 @@ body.rayyan-auth-ready #rayyanSessionBar{display:flex}
 }
 </style>
 <!-- END RAYYAN V167 -->
+
 </body></html>`);w.document.close()}
  window.printAccountingSummary=()=>{const rows=$('accCenterRows')?.closest('table')?.outerHTML||'';printDoc('Accounting Summary',`<p><b>Period:</b> ${esc($('accFrom')?.value)} to ${esc($('accTo')?.value)}</p><table><tr><th>Gross</th><th>Discount</th><th>Net</th><th>Collected</th><th>Due</th><th>Invoices</th></tr><tr><td>${esc($('accGross')?.textContent)}</td><td>${esc($('accDiscount')?.textContent)}</td><td>${esc($('accNet')?.textContent)}</td><td>${esc($('accPaid')?.textContent)}</td><td>${esc($('accDue')?.textContent)}</td><td>${esc($('accInvoices')?.textContent)}</td></tr></table><h3>Center-wise Billing</h3>${rows}`)};
  window.loadExpenses=async()=>{dates('expFrom','expTo');if($('expDate')&&!$('expDate').value)$('expDate').value=today();try{const d=await apiRequest('/api/accounting/expenses?from='+encodeURIComponent($('expFrom').value)+'&to='+encodeURIComponent($('expTo').value));$('expenseRows').innerHTML=d.rows.length?d.rows.map(r=>`<tr><td><b>${esc(r.voucher_no)}</b></td><td>${esc(r.expense_date)}</td><td>${esc(r.category)}</td><td>${esc(r.payee||'—')}</td><td>${esc(r.description||'—')}</td><td>${esc(r.payment_mode)}</td><td>${money(r.amount)}</td><td><button class="btn light" onclick='printExpense(${JSON.stringify(r)})'>🖨 Print</button></td></tr>`).join(''):'<tr><td colspan="8" class="muted">No expenses found.</td></tr>'}catch(e){alert(e.message)}};
@@ -12790,6 +12792,35 @@ function rayyanQualitativeEntry(){
   input.addEventListener('change',()=>{const val=input.value.trim().toLowerCase();if(val==='negative'||val==='positive')input.value=val[0].toUpperCase()+val.slice(1);});
  });
 }
+</script>
+<script id="rayyan-dashboard-today-stage1-20261022">
+(function(){
+  let running=null;
+  window.rayyanRefreshTodayDashboard=async function(){
+    if(running)return running;
+    const ids=['patientsCount','invoiceCount','paidCount','dueCount'];
+    const label=document.getElementById('rayyanDashDate');
+    ids.forEach(id=>{const el=document.getElementById(id);if(el)el.textContent='…'});
+    if(label)label.textContent='Loading today’s totals from database…';
+    running=(async()=>{
+      try{
+        const d=await apiRequest('/api/dashboard/today');
+        if(!d?.ok)throw new Error(d?.error||'Invalid dashboard response');
+        const vals=[d.patients,d.invoices,d.paid,d.due];
+        ids.forEach((id,j)=>{const el=document.getElementById(id);if(el)el.textContent=j<2?String(vals[j]):Number(vals[j]).toLocaleString('en-PK',{maximumFractionDigits:2})});
+        if(label)label.textContent='Today: '+d.date+' (Pakistan time) • Live database totals';
+      }catch(e){
+        ids.forEach(id=>{const el=document.getElementById(id);if(el)el.textContent='—'});
+        if(label)label.textContent='Daily totals unavailable — refresh after checking connection';
+        console.error('Dashboard daily totals:',e);
+      }
+    })();
+    try{return await running}finally{running=null}
+  };
+  document.addEventListener('DOMContentLoaded',()=>{
+    if(window.rayyanAuth?.getUser?.())window.rayyanRefreshTodayDashboard();
+  });
+})();
 </script>
 </body>
 </html>
