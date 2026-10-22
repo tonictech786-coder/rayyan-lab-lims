@@ -2692,6 +2692,27 @@ app.get('/api/results-center/uninvoiced', requireAuth, async (req,res)=>{
   }catch(e){console.error('Uninvoiced Results Center:',e);res.status(500).json({ok:false,error:'Unable to load uninvoiced patients'});}
 });
 
+// Dashboard Stage 1: DB-authoritative Pakistan-local daily statistics; read-only.
+app.get('/api/dashboard/today', requireAuth, async (req,res)=>{
+  try {
+    const main=req.user.role==='Main Lab Admin';
+    if(!main&&!req.user.centerId)return res.status(403).json({ok:false,error:'Collection center not assigned'});
+    const date=(new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Karachi',year:'numeric',month:'2-digit',day:'2-digit'})).format(new Date());
+    const args=[main,req.user.centerId||null,date];
+    // Registration and invoice dates are distinct: one patient can have multiple invoices.
+    const p=await pool.query(`SELECT COUNT(*)::int AS total FROM patients p
+      WHERE ($1::boolean OR p.center_id=$2::uuid)
+      AND p.registration_at >= $3::date AND p.registration_at < ($3::date + INTERVAL '1 day')`,args);
+    const i=await pool.query(`SELECT COUNT(*)::int AS total,
+      COALESCE(SUM(i.paid_amount),0) AS paid,COALESCE(SUM(i.due_amount),0) AS due
+      FROM invoices i JOIN patients p ON p.id=i.patient_id
+      WHERE ($1::boolean OR p.center_id=$2::uuid)
+      AND i.created_at >= $3::date AND i.created_at < ($3::date + INTERVAL '1 day')`,args);
+    res.set('Cache-Control','no-store');
+    return res.json({ok:true,date,patients:Number(p.rows[0].total),invoices:Number(i.rows[0].total),paid:Number(i.rows[0].paid),due:Number(i.rows[0].due)});
+  }catch(e){console.error('Dashboard today:',e);return res.status(500).json({ok:false,error:'Unable to load today statistics'});}
+});
+
 // ===== POINT #8: ACCOUNTING MODULE - STAGE 1 DASHBOARD =====
 // Read-only accounting foundation. Totals are derived from the existing
 // invoices table so historical patient/invoice/report behavior is untouched.
