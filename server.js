@@ -1925,6 +1925,81 @@ app.delete('/api/tests/:id',
 
 // ===== END TEST MASTER SAFE DELETE V1 =====
 
+
+// ===== Universal Interpretation Sync: QA Stage 1 (parameter only) =====
+// All authenticated users may read. Only Test Master managers may write.
+function interpretationMarkupSafe(value) {
+  if (typeof value !== 'string' || value.length > 30000) return false;
+  // Reject active content, unknown elements, unsafe attributes and CSS.
+  const tags = /<\/?([a-z][a-z0-9]*)\b([^>]*)>/gi;
+  const allowed = new Set(['div','p','span','b','strong','i','em','u','br','ul','ol','li','font','sub','sup']);
+  let match;
+  while ((match = tags.exec(value)) !== null) {
+    if (!allowed.has(match[1].toLowerCase())) return false;
+    const attrs = match[2].replace(/\/\s*$/, '').trim();
+    if (!attrs) continue;
+    const style = attrs.match(/^style\s*=\s*(["'])(.*?)\1\s*$/i);
+    const font = attrs.match(/^size\s*=\s*(["']?)([1-7])\1\s*$/i);
+    if (font && match[1].toLowerCase() === 'font') continue;
+    if (!style) return false;
+    const declarations = style[2].split(';').map(s=>s.trim()).filter(Boolean);
+    if (!declarations.length || declarations.length > 8) return false;
+    for (const declaration of declarations) {
+      if (!/^(?:color|background-color)\s*:\s*(?:#[0-9a-f]{3,8}|rgb\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}\s*\)|[a-z]{3,20})$/i.test(declaration) &&
+          !/^font-size\s*:\s*(?:\d{1,2}(?:px|pt)|xx-small|x-small|small|medium|large|x-large|xx-large)$/i.test(declaration) &&
+          !/^(?:font-weight)\s*:\s*(?:bold|normal|[1-9]00)$/i.test(declaration) &&
+          !/^(?:text-align)\s*:\s*(?:left|right|center|justify)$/i.test(declaration)) return false;
+    }
+  }
+  // No malformed angle brackets, comments, entity-encoded tags or script-like text.
+  const remainder = value.replace(/<\/?[a-z][a-z0-9]*\b[^>]*>/gi, '');
+  if (/[<>]/.test(remainder)) return false; // Escaped &lt; / &gt; remain text, including clinical ranges.
+  return true;
+}
+
+app.get('/api/interpretations', requireAuth, async (req,res)=>{
+  try {
+    const r = await pool.query(`
+      SELECT p.id AS parameter_id, t.code, p.parameter_name,
+             COALESCE(p.interpretation,'') AS interpretation
+      FROM test_parameters p JOIN tests t ON t.id=p.test_id
+      ORDER BY t.code,p.sort_order,p.id`);
+    return res.json({ok:true,parameters:r.rows});
+  } catch(e) {
+    console.error('Interpretation read error:',e);
+    return res.status(500).json({ok:false,error:'Unable to load interpretations'});
+  }
+});
+
+app.put('/api/interpretations/parameters/:id',requireAuth,
+  requirePermission('testmaster.manage'),async(req,res)=>{
+    const id=positiveInteger(req.params.id);
+    const value=req.body?.interpretation;
+    const expected=req.body?.expectedInterpretation;
+    if(!id || !interpretationMarkupSafe(value) || !interpretationMarkupSafe(expected))
+      return res.status(400).json({ok:false,error:'Invalid parameter, markup or version'});
+    const client=await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const r=await client.query(`UPDATE test_parameters
+        SET interpretation=$1
+        WHERE id=$2 AND COALESCE(interpretation,'')=$3
+        RETURNING id,test_id,parameter_name,interpretation`,[value,id,expected]);
+      if(!r.rowCount){
+        const exists=await client.query('SELECT id FROM test_parameters WHERE id=$1',[id]);
+        await client.query('ROLLBACK');
+        return res.status(exists.rowCount?409:404).json({ok:false,error:exists.rowCount?'Interpretation changed on another computer; reload before saving':'Parameter not found'});
+      }
+      await writeAudit(client,req,{action:'UPDATE',module:'Test Master',entityType:'test_parameter',entityId:id,
+        description:'Parameter interpretation changed',oldData:{interpretation:expected},newData:{interpretation:value}});
+      await client.query('COMMIT');
+      return res.json({ok:true,parameter:r.rows[0]});
+    }catch(e){await client.query('ROLLBACK').catch(()=>{});console.error('Interpretation save error:',e);
+      return res.status(500).json({ok:false,error:'Unable to save interpretation'});
+    }finally{client.release();}
+});
+// ===== End Universal Interpretation QA Stage 1 =====
+
 app.get('/api/tests/:testId/parameters',
   requireAuth,
   async (req,res)=>{

@@ -5750,11 +5750,87 @@ async function importSelectedBulkTests(){
 <script id="v76-parameter-interpretation">
 let v76PiCtx=null;
 function v76PiKey(c,n){return 'rayyan_param_interp__'+String(c||'').toUpperCase()+'__'+String(n||'').toLowerCase()}
-function getParameterInterpretation(c,n){try{return localStorage.getItem(v76PiKey(c,n))||''}catch(e){return ''}}
+// QA Stage 2: server-authoritative interpretations for matched Neon parameters.
+const rayyanInterpSync={byKey:new Map(),loaded:false,loading:null,generation:0,error:'Not loaded'};
+function rayyanInterpKey(c,n){return String(c||'').toUpperCase()+'\u0001'+String(n||'').trim().toLowerCase()}
+function getParameterInterpretation(c,n){
+  const row=rayyanInterpSync.byKey.get(rayyanInterpKey(c,n));
+  if(row)return row.interpretation; // Empty on server is authoritative too.
+  // Signed-in reports must never silently substitute device-local text for Neon.
+  if(sessionStorage.getItem('rayyan_auth_token_v126'))return '';
+  try{return localStorage.getItem(v76PiKey(c,n))||''}catch(e){return ''}
+}
+async function rayyanLoadInterpretations(){
+  const generation=++rayyanInterpSync.generation;
+  rayyanInterpSync.loaded=false;
+  rayyanInterpSync.byKey.clear();
+  rayyanInterpSync.error='Loading';
+  const token=sessionStorage.getItem('rayyan_auth_token_v126');
+  if(!token)return;
+  try{
+    const data=await apiRequest('/api/interpretations');
+    if(generation!==rayyanInterpSync.generation)return;
+    if(!data.ok||!Array.isArray(data.parameters))throw new Error('Invalid response');
+    const nextMap=new Map();
+    for(const row of data.parameters){
+      const key=rayyanInterpKey(row.code,row.parameter_name);
+      if(nextMap.has(key))throw new Error('Ambiguous duplicate parameter: '+key);
+      if(!Number.isSafeInteger(Number(row.parameter_id)))throw new Error('Invalid parameter ID');
+      nextMap.set(key,{id:Number(row.parameter_id),interpretation:String(row.interpretation||'')});
+    }
+    rayyanInterpSync.byKey=nextMap;
+    rayyanInterpSync.loaded=true;
+    rayyanInterpSync.error='';
+    if(typeof refreshParameterInterpretationSummary==='function')refreshParameterInterpretationSummary();
+  }catch(error){
+    rayyanInterpSync.error=String(error.message||error);
+    rayyanInterpSync.byKey.clear();
+    console.error('Interpretation synchronization unavailable:',error);
+    // Fail closed for editing; existing local interpretations remain readable for offline legacy reports.
+  }
+}
+
 function v76PiCmd(c){document.getElementById('v76PiEditor').focus();document.execCommand(c,false,null)}
-function v76PiOpen(c,n){v76PiCtx={c,n};document.getElementById('v76PiLabel').textContent=(c?c+' • ':'')+n;document.getElementById('v76PiEditor').innerHTML=getParameterInterpretation(c,n);document.getElementById('v76PiModal').style.display='flex'}
-function v76PiClose(){document.getElementById('v76PiModal').style.display='none';v76PiCtx=null}
-function v76PiSave(){if(!v76PiCtx)return;localStorage.setItem(v76PiKey(v76PiCtx.c,v76PiCtx.n),document.getElementById('v76PiEditor').innerHTML.trim());v76PiClose();if(typeof refreshParameterInterpretationSummary==='function')refreshParameterInterpretationSummary();alert('Parameter interpretation saved.')}
+function v76PiOpen(c,n){
+  if(!rayyanInterpSync.loaded){alert('Interpretations are not synchronized. Sign in and wait for the database to load before editing.');return;}
+  const row=rayyanInterpSync.byKey.get(rayyanInterpKey(c,n));
+  if(!row){alert('This parameter is not linked to the central database. No changes were made.');return;}
+  v76PiCtx={c,n,id:row.id,expected:row.interpretation};
+  document.getElementById('v76PiLabel').textContent=(c?c+' • ':'')+n;
+  document.getElementById('v76PiEditor').innerHTML=row.interpretation;
+  document.getElementById('v76PiModal').style.display='flex';
+}
+function v76PiClose(){if(v76PiCtx?.saving){alert('Save is in progress. Please wait.');return;}document.getElementById('v76PiModal').style.display='none';v76PiCtx=null}
+async function v76PiSave(){
+  if(!v76PiCtx||v76PiCtx.saving)return;
+  const ctx=v76PiCtx;
+  if(!rayyanInterpSync.loaded){alert('Database synchronization is unavailable. Nothing saved.');return;}
+  const value=document.getElementById('v76PiEditor').innerHTML.trim();
+  ctx.saving=true;
+  const saveButton=document.querySelector('#v76PiModal button[onclick="v76PiSave()"]');
+  const editor=document.getElementById('v76PiEditor');
+  if(saveButton)saveButton.disabled=true;
+  if(editor)editor.contentEditable='false';
+  try{
+    const result=await apiRequest('/api/interpretations/parameters/'+encodeURIComponent(ctx.id),{
+      method:'PUT',body:JSON.stringify({interpretation:value,expectedInterpretation:ctx.expected})
+    });
+    if(!result.ok)throw new Error('Database did not confirm the save');
+    const row=rayyanInterpSync.byKey.get(rayyanInterpKey(ctx.c,ctx.n));
+    if(row&&row.id===ctx.id)row.interpretation=value;
+    // No localStorage write: server is authoritative; original local backup stays untouched.
+    ctx.saving=false;
+    if(v76PiCtx===ctx)v76PiClose();
+    if(typeof refreshParameterInterpretationSummary==='function')refreshParameterInterpretationSummary();
+    alert('Interpretation saved in the central database.');
+  }catch(error){
+    alert('Interpretation NOT saved: '+(error.message||'Unknown error')+'. Your editor content is preserved.');
+  }finally{
+    ctx.saving=false;
+    if(saveButton)saveButton.disabled=false;
+    if(editor)editor.contentEditable='true';
+  }
+}
 function v76Enhance(){
  const visible=[...document.querySelectorAll('div')].filter(x=>getComputedStyle(x).display!=='none' && /parameter/i.test(x.textContent||''));
  const scope=visible.find(x=>x.querySelector('table') && (x.querySelector('button')||x.querySelector('input')));
@@ -9609,6 +9685,11 @@ body.rayyan-auth-ready #rayyanSessionBar{display:flex}
     }catch(e){ return true; }
   }
   function clearSession(){
+    if(typeof rayyanInterpSync!=='undefined'){
+      rayyanInterpSync.generation++;
+      rayyanInterpSync.byKey.clear();
+      rayyanInterpSync.loaded=false;
+    }
     sessionStorage.removeItem(TOKEN_KEY);
     sessionStorage.removeItem(USER_KEY);
   }
@@ -9721,6 +9802,7 @@ body.rayyan-auth-ready #rayyanSessionBar{display:flex}
     applyRoleAccess(u);
     body.classList.remove('rayyan-auth-locked');
     body.classList.add('rayyan-auth-ready');
+    if(typeof rayyanLoadInterpretations==='function')rayyanLoadInterpretations();
     $('rayyanLoginGate')?.setAttribute('aria-hidden','true');
     root.classList.remove('rayyan-auth-pending');
   }
