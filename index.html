@@ -1580,7 +1580,7 @@ async function saveInvoiceWorkflow(action='save'){
  localStorage.setItem("ryl_patients",JSON.stringify(patients));
  let invNo=(saved&&saved.invoice_no)||payload.invoice_no||("INV-"+String(invoiceCounter).padStart(6,"0"));
  let invoices=JSON.parse(localStorage.getItem("ryl_invoices")||"[]");
- const localInv={invoiceNo:invNo,trNo:(document.getElementById('trNo')?.value||'').trim(),mr:p.mr,patient:p.name,patientTitle:p.title||'',doctor:p.doctor||"",items,gross,discount:discountTotal,discountPercent:overallPct,routineDiscountPercent:routinePct,specialDiscountPercent:specialPct,net,paid,due,createdAt:new Date().toISOString(),updatedAt:new Date().toISOString()};
+ const localInv={invoiceNo:invNo,trNo:(document.getElementById('trNo')?.value||'').trim()||(editingExistingInvoice?String(editingInvoiceOriginal?.trNo||''):'') ,mr:p.mr,patient:p.name,patientTitle:p.title||'',doctor:p.doctor||"",items,gross,discount:discountTotal,discountPercent:overallPct,routineDiscountPercent:routinePct,specialDiscountPercent:specialPct,net,paid,due,createdAt:new Date().toISOString(),updatedAt:new Date().toISOString()};
  if(editingExistingInvoice){ const idx=invoices.findIndex(x=>x.invoiceNo===invNo); if(idx>=0) invoices[idx]={...invoices[idx],...localInv}; else invoices.push(localInv); }
  else {invoices.push(localInv); invoiceCounter++; localStorage.setItem("ryl_inv",invoiceCounter);}
  document.getElementById("invoiceMR").value=mr; document.getElementById("invoicePatient").value=p.name; document.getElementById("invoicePatientInfo").innerHTML=patientInfoHtml(p,invNo); localStorage.setItem("ryl_invoices",JSON.stringify(invoices));
@@ -4785,7 +4785,8 @@ document.addEventListener('DOMContentLoaded',()=>{refreshDoctorSuggestions();ren
    const oldSave=window.saveInvoiceWorkflow;
    window.saveInvoiceWorkflow=async function(action='save'){
      const manualTR=($('trNo')?.value||'').trim();
-     if(!manualTR){alert('TR Number manually enter karein.');return null}
+     // Existing invoices may have no TR in the browser cache: editing must not demand a new TR.
+     if(!manualTR && !editingExistingInvoice){alert('TR Number manually enter karein.');return null}
      const beforeInv=($('invoiceNo')?.value||'').trim();
      const result=await oldSave.apply(this,arguments);
      if(result!==null){
@@ -5290,7 +5291,8 @@ body.v70-preprinted-mode .lab-letterhead{
    b.addEventListener('click',async function(e){
      e.preventDefault();e.stopPropagation();
      const tr=($('trNo')?.value||'').trim();
-     if(!tr){alert('TR Number manually enter karein.');$('trNo')?.focus();return}
+     // Do not block updates of previously saved invoices with a missing local TR number.
+     if(!tr && !editingExistingInvoice){alert('TR Number manually enter karein.');$('trNo')?.focus();return}
      const fn=window.saveInvoiceWorkflow;
      if(typeof fn!=='function'){alert('Invoice save function load nahi hui. Page refresh karke dobara try karein.');return}
      b.disabled=true; const old=b.innerHTML; b.innerHTML='⏳ Saving...';
