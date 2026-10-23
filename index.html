@@ -1095,7 +1095,7 @@ Paid: <input id="paid" min="0" style="width:120px;padding:7px" type="number" val
    <button class="btn" id="v68RefreshPatients">🔄 Refresh Database</button>
  </div>
  <div class="table-wrap"><table class="v68-patient-table"><thead><tr><th>MR No.</th><th>Patient</th><th>Phone</th><th>CNIC</th><th>Ref By</th><th>Registration</th><th>Actions</th></tr></thead><tbody id="v68PatientBody"></tbody></table></div>
- <div id="v68PatientStatus" class="muted" style="margin-top:10px"></div>
+ <div id="v68PatientStatus" class="muted" style="margin-top:10px"></div><div style="display:flex;align-items:center;gap:12px;justify-content:flex-end;margin-top:10px"><button class="btn" id="v68PrevPage">← Previous</button><span id="v68PageLabel">Page 1</span><button class="btn" id="v68NextPage">Next →</button></div>
 </div></section>
 <section class="page" id="tests"><h1>Test Management</h1>
 <div class="card">
@@ -4634,7 +4634,7 @@ document.addEventListener('DOMContentLoaded',()=>{refreshDoctorSuggestions();ren
 <script id="rayyan-v68-patient-record-final">
 (function(){
  const $=id=>document.getElementById(id);
- let originalMR='', v68Rows=[];
+ let originalMR='', v68Rows=[],v68Page=1,v68Total=0;
 
  function normalizeApiPatient(x){
    return {mr:x.mr_number||x.mr||'',name:x.patient_name||x.name||'',father:x.father_husband||x.father||'',age:x.age||'',gender:x.gender||'',phone:x.phone||'',cnic:x.cnic||'',doctor:x.ref_by||x.doctor||'',regLocation:x.registration_location||x.regLocation||'Head Office',regDate:x.registration_at||x.regDate||''};
@@ -4654,21 +4654,14 @@ document.addEventListener('DOMContentLoaded',()=>{refreshDoctorSuggestions();ren
    return merged;
  }
  async function loadPatientRecords(){
-   const st=$('v68PatientStatus'); if(st)st.textContent='Loading patient records...';
-   let rows=localPatients();
-   if(apiOnline){
-     try{
-       const dbRows=await apiRequest('/api/patients?'+new URLSearchParams({q:''}));
-       v133ApplyPatientScope(dbRows);
-       rows=v133IsMainAdmin()?mergePatients(dbRows):dbRows.map(normalizeApiPatient);
-       if(st)st.textContent=`${rows.length} registered patient(s) loaded from database.`;
-     }catch(e){
-       if(v133IsMainAdmin()){rows=localPatients();if(st)st.textContent='Database read failed; showing locally cached patient records.'}
-       else{rows=[];window.v133CenterScopeReady=false;window.v133AllowedPatientMRs=new Set();if(st)st.textContent='Database read failed; center-restricted records are hidden for security.'}
-     }
-   }else if(v133IsMainAdmin()){if(st)st.textContent=`Database offline; showing ${rows.length} locally cached patient(s).`}
-   else{rows=[];window.v133CenterScopeReady=false;window.v133AllowedPatientMRs=new Set();if(st)st.textContent='Database offline; center-restricted records are hidden for security.';}
-   v68Rows=rows; renderPatientRecords();
+   const st=$('v68PatientStatus');if(st)st.textContent='Loading patient records...';
+   if(!apiOnline){v68Rows=[];v68Total=0;renderPatientRecords();if(st)st.textContent='Database connection required for patient records.';return}
+   try{
+     const q=($('v68PatientSearch')?.value||'').trim();
+     const data=await apiRequest('/api/patient-records?'+new URLSearchParams({q,page:String(v68Page)}));
+     v68Rows=(data.rows||[]).map(normalizeApiPatient);v68Total=Number(data.total||0);
+     renderPatientRecords();
+   }catch(e){v68Rows=[];v68Total=0;renderPatientRecords();if(st)st.textContent='Database load failed: '+(e.message||'Please retry');}
  }
  function matches(p,q){
    if(!q)return true; const inv=localInvoices().filter(x=>x.mr===p.mr).map(x=>x.invoiceNo).join(' ');
@@ -4677,12 +4670,14 @@ document.addEventListener('DOMContentLoaded',()=>{refreshDoctorSuggestions();ren
  function renderPatientRecords(){
    const body=$('v68PatientBody'); if(!body)return;
    const q=($('v68PatientSearch')?.value||'').trim().toLowerCase();
-   const rows=v68Rows.filter(p=>matches(p,q));
+   const rows=v68Rows;
    body.innerHTML=rows.map(p=>`<tr>
     <td><b>${escapeHtml(p.mr||'—')}</b></td><td>${escapeHtml(p.name||'—')}</td><td>${escapeHtml(p.phone||'—')}</td><td>${escapeHtml(p.cnic||'—')}</td>
     <td>${escapeHtml(p.doctor||'—')}</td><td>${escapeHtml(p.regDate||'—')}</td>
     <td><button class="btn light" onclick="v68OpenPatient('${encodeURIComponent(p.mr)}',false)">👁 View</button> <button class="btn light" onclick="v68OpenPatient('${encodeURIComponent(p.mr)}',true)">✏️ Edit</button> <button class="btn light" onclick="v68OpenPatient('${encodeURIComponent(p.mr)}',false,true)">🕘 History</button></td>
    </tr>`).join('')||'<tr><td colspan="7" style="text-align:center;padding:22px;color:#71818c">No matching patient record found.</td></tr>';
+   const pages=Math.max(1,Math.ceil(v68Total/25));$('v68PageLabel').textContent=`Page ${v68Page} of ${pages} · ${v68Total} patients`; $('v68PrevPage').disabled=v68Page<=1; $('v68NextPage').disabled=v68Page>=pages;
+   const st=$('v68PatientStatus');if(st)st.textContent=`Showing ${rows.length} of ${v68Total} patient(s), latest first.`;
  }
  window.v68OpenPatient=function(enc,edit=true,historyOnly=false){
    const mr=decodeURIComponent(enc),p=v68Rows.find(x=>x.mr===mr)||localPatients().find(x=>x.mr===mr); if(!p)return;
@@ -4691,7 +4686,7 @@ document.addEventListener('DOMContentLoaded',()=>{refreshDoctorSuggestions();ren
    $('v68Name').value=p.name||'';$('v68Father').value=p.father||'';$('v68MR').value=p.mr||'';$('v68Age').value=p.age||'';$('v68Gender').value=p.gender||'';
    $('v68Phone').value=p.phone||'';$('v68CNIC').value=p.cnic||'';$('v68Doctor').value=p.doctor||'';$('v68Location').value=p.regLocation||'Head Office';$('v68RegDate').value=p.regDate||'';
    ['v68Name','v68Father','v68MR','v68Age','v68Gender','v68Phone','v68CNIC','v68Doctor','v68Location','v68RegDate'].forEach(id=>$(id).disabled=!edit);
-   $('v68PatientSave').style.display=edit?'inline-flex':'none';
+   $('v68Location').disabled=true;$('v68RegDate').disabled=true; $('v68PatientSave').style.display=edit?'inline-flex':'none';
    const inv=localInvoices().filter(x=>x.mr===p.mr);
    $('v68History').innerHTML=inv.length?inv.map(x=>`<div class="v68-history-row"><b>${escapeHtml(x.invoiceNo||'Invoice')}</b> · ${escapeHtml((x.items||[]).map(i=>i.name).join(', ')||'No tests')} · Net Rs. ${Number(x.net||0).toFixed(2)} · ${escapeHtml(x.createdAt?new Date(x.createdAt).toLocaleString('en-GB'):'')}</div>`).join(''):'<div class="muted">No invoice/test history found in local cache.</div>';
    $('v68EditStatus').textContent='';
@@ -4704,15 +4699,10 @@ document.addEventListener('DOMContentLoaded',()=>{refreshDoctorSuggestions();ren
    if(!p.mr||!p.name){alert('Patient Name and MR Number are required.');return}
    if(p.mr!==originalMR && !confirm('MR Number change karne se patient linkage update hoga. Continue?'))return;
    const status=$('v68EditStatus'); status.textContent='Saving changes...';
-   let dbSaved=false;
-   if(apiOnline){
-     try{
-       await apiRequest('/api/patients/'+encodeURIComponent(originalMR),{method:'PUT',body:JSON.stringify({mr:p.mr,name:p.name,father:p.father,age:p.age,gender:p.gender,phone:p.phone,cnic:p.cnic,doctor:p.doctor,registration_location:p.regLocation,registration_at:p.regDate})});
-       dbSaved=true;
-     }catch(e){
-       console.warn('Patient update API unavailable:',e);
-     }
-   }
+   if(!apiOnline){status.textContent='Database offline. No changes saved.';return;}
+   try{
+     await apiRequest('/api/patients/'+encodeURIComponent(originalMR),{method:'PUT',body:JSON.stringify({mr:p.mr,name:p.name,father:p.father,age:p.age,gender:p.gender,phone:p.phone,cnic:p.cnic,doctor:p.doctor})});
+   }catch(e){status.textContent='Database save failed: '+(e.message||'Please retry')+'. No local changes applied.';return;}
    let ps=localPatients(); const idx=ps.findIndex(x=>String(x.mr).toLowerCase()===String(originalMR).toLowerCase());
    if(idx>=0)ps[idx]=p; else ps.push(p);
    localStorage.setItem('ryl_patients',JSON.stringify(ps));window.patients=ps;
@@ -4721,10 +4711,10 @@ document.addEventListener('DOMContentLoaded',()=>{refreshDoctorSuggestions();ren
    }else{
      let inv=localInvoices(); inv=inv.map(x=>x.mr===p.mr?{...x,patient:p.name,doctor:p.doctor||x.doctor}:x); localStorage.setItem('ryl_invoices',JSON.stringify(inv));
    }
-   originalMR=p.mr; v68Rows=ps; if(typeof renderPatients==='function')renderPatients(); if(typeof buildConnectedQueue==='function')buildConnectedQueue(); renderPatientRecords();
-   status.textContent=dbSaved?'Patient record updated in database and local cache.':'Patient record updated locally. Current backend does not expose the patient-update route; existing registration/invoice data remains safe.';
+   originalMR=p.mr; if(typeof renderPatients==='function')renderPatients(); if(typeof buildConnectedQueue==='function')buildConnectedQueue(); await loadPatientRecords();
+   status.textContent='Patient record updated successfully in database.';
  }
- $('v68PatientSearch')?.addEventListener('input',renderPatientRecords);$('v68RefreshPatients')?.addEventListener('click',loadPatientRecords);
+ let patientSearchTimer; $('v68PatientSearch')?.addEventListener('input',()=>{clearTimeout(patientSearchTimer);patientSearchTimer=setTimeout(()=>{v68Page=1;loadPatientRecords()},250)});$('v68RefreshPatients')?.addEventListener('click',()=>{v68Page=1;loadPatientRecords()});$('v68PrevPage')?.addEventListener('click',()=>{if(v68Page>1){v68Page--;loadPatientRecords()}});$('v68NextPage')?.addEventListener('click',()=>{if(v68Page*25<v68Total){v68Page++;loadPatientRecords()}});
  $('v68PatientClose')?.addEventListener('click',close);$('v68PatientCancel')?.addEventListener('click',close);$('v68PatientSave')?.addEventListener('click',save);
  $('v68PatientModal')?.addEventListener('click',e=>{if(e.target===$('v68PatientModal'))close()});
  window.v68LoadPatientRecords=loadPatientRecords;
