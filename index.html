@@ -5955,20 +5955,18 @@ document.addEventListener('DOMContentLoaded',()=>setTimeout(v78AttachParameterIn
 <script id="v79-print-param-interpretation-fix">
 function v79Plain(s){return String(s||'').replace(/\s+/g,' ').trim().toLowerCase()}
 function v79SavedInterpretations(){
-  const a=[];
-  try{
-    for(let i=0;i<localStorage.length;i++){
-      const k=localStorage.key(i)||'';
-      if(!k.startsWith('rayyan_param_interp__'))continue;
-      const v=localStorage.getItem(k)||'';
-      if(!v.trim())continue;
-      const rest=k.substring('rayyan_param_interp__'.length);
-      const cut=rest.indexOf('__');
-      if(cut<0)continue;
-      a.push({code:rest.substring(0,cut),name:rest.substring(cut+2),html:v});
-    }
-  }catch(e){}
-  return a;
+  // Cross-device QA: the signed-in report must use the same Neon-backed data
+  // as Test Master, never device-local browser storage.
+  const rows=[];
+  if(typeof rayyanInterpSync==='undefined' || !rayyanInterpSync.loaded)return rows;
+  for(const [key,row] of rayyanInterpSync.byKey){
+    const html=String(row?.interpretation||'');
+    if(!html.trim())continue;
+    const separator=key.indexOf('\u0001');
+    if(separator<0)continue;
+    rows.push({code:key.slice(0,separator),name:key.slice(separator+1),html});
+  }
+  return rows;
 }
 function v79InjectIntoReport(root){
   root=root||document;
@@ -12521,7 +12519,7 @@ function printProReport(key){const d=proReportData[key];if(!d)return alert('Plea
           const name=norm(row.cells?.[0]?.textContent||'');
           if(!name)return;
           const candidates=savedInterp.filter(x=>norm(x.name)===name);
-          const chosen=candidates.find(x=>testCode&&String(x.code||'').toUpperCase()===testCode)||candidates[0];
+          const chosen=testCode?candidates.find(x=>String(x.code||'').toUpperCase()===testCode):(candidates.length===1?candidates[0]:null);
           if(!chosen?.html)return;
           const tr=document.createElement('tr');
           tr.className='v79-print-param-interpretation';
