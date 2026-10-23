@@ -3712,11 +3712,12 @@ app.post('/api/public/report-lookup',publicReportThrottle,async(req,res)=>{
   res.set({'Cache-Control':'no-store','Referrer-Policy':'no-referrer'});
   const unavailable=()=>res.redirect(303,'https://rayyanlab.com/?report=unavailable#online-reports');
   const invoiceNo=String(req.body?.invoiceNo||'').trim();
-  const phone=String(req.body?.phone||'').replace(/\D/g,'');
-  if(!/^INV-[A-Za-z0-9-]{1,50}$/.test(invoiceNo)||phone.length<10||phone.length>15)return unavailable();
+  const rawPhone=String(req.body?.phone||'').replace(/\D/g,'');
+  const phone=rawPhone.startsWith('0092')?'0'+rawPhone.slice(4):rawPhone.startsWith('92')?'0'+rawPhone.slice(2):rawPhone;
+  if(!/^INV-[A-Za-z0-9-]{1,50}$/.test(invoiceNo)||!/^03\d{9}$/.test(phone))return unavailable();
   try{
     const found=await pool.query(`SELECT i.id FROM invoices i JOIN patients p ON p.id=i.patient_id
-      WHERE i.invoice_no=$1 AND REGEXP_REPLACE(COALESCE(p.phone,''),'[^0-9]','','g')=$2 LIMIT 1`,[invoiceNo,phone]);
+      WHERE i.invoice_no=$1 AND (CASE WHEN REGEXP_REPLACE(COALESCE(p.phone,''),'[^0-9]','','g') LIKE '0092%' THEN '0'||SUBSTRING(REGEXP_REPLACE(p.phone,'[^0-9]','','g') FROM 5) WHEN REGEXP_REPLACE(COALESCE(p.phone,''),'[^0-9]','','g') LIKE '92%' THEN '0'||SUBSTRING(REGEXP_REPLACE(p.phone,'[^0-9]','','g') FROM 3) ELSE REGEXP_REPLACE(COALESCE(p.phone,''),'[^0-9]','','g') END)=$2 LIMIT 1`,[invoiceNo,phone]);
     if(!found.rowCount)return unavailable();
     const invoiceId=found.rows[0].id;
     const eligible=await pool.query(`SELECT it.id FROM invoice_tests it
