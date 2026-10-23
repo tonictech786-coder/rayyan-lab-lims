@@ -12446,7 +12446,11 @@ function printProReport(key){const d=proReportData[key];if(!d)return alert('Plea
     root=root||document.getElementById('reportPreview');
     if(!root || !root.closest?.('#reportPreview') && root.id!=='reportPreview')return;
     const saved=(typeof v79SavedInterpretations==='function')?v79SavedInterpretations():[];
-    root.querySelectorAll('.v79-print-param-interpretation').forEach(x=>x.remove());
+    // Stage 3 regression guard: the pre-pagination renderer already attached
+    // code-specific interpretations. Never delete/recreate them by name alone.
+    // A preview without prebuilt interpretations must be regenerated through
+    // reportSectionHtml, which has the authoritative test-code context.
+    if(root.querySelector('.report-section'))return;
     if(!saved.length)return;
     root.querySelectorAll('.report-table tbody tr').forEach(row=>{
       if(row.classList.contains('cbc-diff-row'))return;
@@ -12454,7 +12458,10 @@ function printProReport(key){const d=proReportData[key];if(!d)return alert('Plea
       const raw=(cells[0]?.innerText||cells[0]?.textContent||'').trim();
       if(!raw)return;
       const n=norm(raw);
-      const hit=saved.find(x=>{const sn=norm(x.name);return n===sn});
+      // No test-code context exists here; ambiguous name-only matches are unsafe.
+      const candidates=saved.filter(x=>norm(x.name)===n);
+      if(candidates.length!==1)return;
+      const hit=candidates[0];
       if(!hit?.html)return;
       const tr=document.createElement('tr'); tr.className='v79-print-param-interpretation';
       const td=document.createElement('td'); td.colSpan=Math.max(cells.length,4); td.innerHTML=hit.html; tr.appendChild(td);
