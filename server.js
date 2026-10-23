@@ -1499,6 +1499,39 @@ app.get('/api/patients', requireAuth, async (req,res)=>{
   }
 });
 
+// Patient Records: server-side search and 25-row pagination; center-isolated.
+app.get('/api/patient-records', requireAuth, async (req,res)=>{
+  try{
+    const admin=req.user.role==='Main Lab Admin';
+    if(!admin && !req.user.centerId) return res.status(403).json({error:'No collection center assigned'});
+    const page=Math.max(1,Math.min(100000,parseInt(req.query.page,10)||1));
+    const q=String(req.query.q||'').trim().slice(0,120);
+    const args=[admin,req.user.centerId||null,`%${q}%`];
+    const where=`($1::boolean OR p.center_id=$2::uuid) AND ($3='%%' OR p.patient_name ILIKE $3 OR p.mr_number ILIKE $3 OR p.phone ILIKE $3 OR p.cnic ILIKE $3 OR p.ref_by ILIKE $3 OR EXISTS (SELECT 1 FROM invoices i WHERE i.patient_id=p.id AND i.invoice_no ILIKE $3))`;
+    const count=await pool.query(`SELECT COUNT(*)::int AS total FROM patients p WHERE ${where}`,args);
+    const total=count.rows[0].total;
+    const rows=await pool.query(`SELECT p.id,p.mr_number,p.patient_name,p.father_husband,p.age,p.gender,p.phone,p.cnic,p.ref_by,p.registration_location,p.registration_at,p.center_id FROM patients p WHERE ${where} ORDER BY p.registration_at DESC NULLS LAST,p.id DESC LIMIT 25 OFFSET $4`,[...args,(page-1)*25]);
+    res.json({ok:true,rows:rows.rows,total,page,pageSize:25});
+  }catch(e){console.error('Patient records list:',e);res.status(500).json({error:'Unable to load patient records'});}
+});
+
+// Save patient edits in PostgreSQL (not browser-only). Keep center and original registration timestamp immutable.
+app.put('/api/patients/:mr',requireAuth,requirePermission('patient.register'),async(req,res)=>{
+  try{
+    const oldMr=String(req.params.mr||'').trim();const p=req.body||{};
+    const mr=String(p.mr||'').trim(),name=String(p.name||'').trim();
+    if(!oldMr||!mr||!name||mr.length>60||name.length>200)return res.status(400).json({error:'Valid patient name and MR number required'});
+    const admin=req.user.role==='Main Lab Admin';
+    if(!admin&&!req.user.centerId)return res.status(403).json({error:'No collection center assigned'});
+    const result=await pool.query(`UPDATE patients SET mr_number=$1,patient_name=$2,father_husband=$3,age=$4,gender=$5,phone=$6,cnic=$7,ref_by=$8 WHERE mr_number=$9 AND ($10::boolean OR center_id=$11::uuid) RETURNING id,mr_number,patient_name,father_husband,age,gender,phone,cnic,ref_by,registration_location,registration_at`,[
+      mr,name,String(p.father||'').trim()||null,String(p.age||'').trim()||null,String(p.gender||'').trim()||null,String(p.phone||'').trim()||null,String(p.cnic||'').trim()||null,String(p.doctor||'').trim()||null,oldMr,admin,req.user.centerId||null
+    ]);
+    if(!result.rowCount)return res.status(404).json({error:'Patient not found or access denied'});
+    await writeAudit(pool,req,{action:'UPDATE',module:'Patients',entityType:'patient',entityId:result.rows[0].id,description:'Patient demographics updated'});
+    res.json({ok:true,patient:result.rows[0]});
+  }catch(e){console.error('Patient update:',e);res.status(e.code==='23505'?409:500).json({error:e.code==='23505'?'MR Number already exists':'Unable to update patient'});}
+});
+
 // Doctor Portal: assign only NEW patients to an unambiguous active backend doctor.
  // Existing patients are intentionally never backfilled or reassigned.
 async function resolveNewPatientDoctorId(db, referral) {
