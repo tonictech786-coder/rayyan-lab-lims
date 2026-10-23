@@ -1184,7 +1184,11 @@ Paid: <input id="paid" min="0" style="width:120px;padding:7px" type="number" val
 <div class="card accounting-filter-card"><div class="accounting-toolbar"><div class="field"><label>From Date</label><input id="accFrom" type="date"></div><div class="field"><label>To Date</label><input id="accTo" type="date"></div><button class="primary btn" onclick="loadAccountingDashboard(true)">🔄 Apply / Refresh</button><button class="btn light" onclick="setAccountingToday()">Today</button><button class="btn" onclick="printAccountingSummary()">🖨 Print Summary</button></div><div id="accStatus" class="muted">Live totals are calculated from saved database invoices.</div></div>
 <div class="accounting-kpis"><div class="accounting-kpi"><span>Gross Billing</span><b id="accGross">Rs. 0</b></div><div class="accounting-kpi"><span>Discounts</span><b id="accDiscount">Rs. 0</b></div><div class="accounting-kpi"><span>Net Billing</span><b id="accNet">Rs. 0</b></div><div class="accounting-kpi"><span>Collected</span><b id="accPaid">Rs. 0</b></div><div class="accounting-kpi due"><span>Outstanding Due</span><b id="accDue">Rs. 0</b></div><div class="accounting-kpi"><span>Invoices</span><b id="accInvoices">0</b></div></div>
 <div class="card"><div class="accounting-section-head"><div><h3>Center-wise Billing</h3><div class="muted">Access remains restricted by the logged-in user's center permissions.</div></div></div><div class="table-wrap"><table><thead><tr><th>Center</th><th>Invoices</th><th>Gross</th><th>Discount</th><th>Net</th><th>Collected</th><th>Due</th></tr></thead><tbody id="accCenterRows"><tr><td colspan="7" class="muted">Open Accounting to load data.</td></tr></tbody></table></div></div>
-<div class="card"><div class="accounting-section-head"><div><h3>Recent Invoices</h3><div class="muted">Read-only financial view. Existing invoice/report workflow is unchanged.</div></div></div><div class="table-wrap"><table><thead><tr><th>Invoice</th><th>Date</th><th>Patient</th><th>MR No.</th><th>Center</th><th>Net</th><th>Paid</th><th>Due</th></tr></thead><tbody id="accRecentRows"><tr><td colspan="8" class="muted">Open Accounting to load data.</td></tr></tbody></table></div></div>
+<div class="card" id="accLedgerCard"><div class="accounting-section-head"><div><h3 id="accLedgerTitle">All Patient Invoices</h3><div class="muted">Complete history • 50 invoices per page • Read-only</div></div><div class="actions"><button type="button" class="btn primary" id="accAllBtn" onclick="accLedgerMode('all')">All Invoices</button><button type="button" class="btn light" id="accDuesBtn" onclick="accLedgerMode('dues')">Outstanding Dues</button></div></div>
+<div class="accounting-toolbar" style="margin-top:12px"><div class="field" style="flex:1;min-width:230px"><label>Search Invoice / MR / Patient / Doctor</label><input id="accLedgerSearch" placeholder="Search..." onkeydown="if(event.key==='Enter')accLedgerReload()"></div><button type="button" class="btn primary" onclick="accLedgerReload()">Search</button><button type="button" class="btn light" onclick="accLedgerClear()">Clear</button><label style="font-size:12px"><input type="checkbox" id="accLedgerAllDates" onchange="accLedgerReload()"> All Dates</label></div>
+<div id="accLedgerInfo" class="muted" style="margin-top:9px">Loading...</div>
+<div class="table-wrap"><table><thead><tr><th>Invoice</th><th>Date</th><th>Patient</th><th>MR No.</th><th>Ref. Doctor</th><th>Center</th><th>Net</th><th>Paid</th><th>Due</th></tr></thead><tbody id="accRecentRows"><tr><td colspan="9" class="muted">Loading...</td></tr></tbody></table></div>
+<div class="actions" style="margin-top:12px;align-items:center"><button type="button" class="btn light" id="accPrevPage" onclick="accLedgerPage(-1)">Previous</button><b id="accLedgerPageLabel">Page 1</b><button type="button" class="btn light" id="accNextPage" onclick="accLedgerPage(1)">Next</button></div></div>
 <div class="module-grid"><div class="module-card"><b>Add Expense</b><span>Stage 2 — operational expense entry.</span></div><div class="module-card"><b>Expenses</b><span>Stage 2 — searchable expense ledger.</span></div><div class="module-card"><b>Purchase Orders</b><span>Planned after expense workflow.</span></div><div class="module-card"><b>Doctor Billing & Payment</b><span>Planned after core accounting ledger.</span></div></div></section>
 <section class="page pro-module-page" id="expenses"><h1>Expenses</h1>
 <div class="card"><div class="accounting-section-head"><div><h3>Add Expense</h3><div class="muted">Create a traceable expense voucher.</div></div></div><div class="grid">
@@ -12244,7 +12248,8 @@ body.rayyan-auth-ready #rayyanSessionBar{display:flex}
       const centers=Array.isArray(d.centers)?d.centers:[];
       if(el('accCenterRows'))el('accCenterRows').innerHTML=centers.length?centers.map(r=>`<tr><td><b>${esc(r.center_name||'Unassigned')}</b></td><td>${Number(r.invoice_count||0)}</td><td>${money(r.gross_amount)}</td><td>${money(r.discount_amount)}</td><td>${money(r.net_amount)}</td><td>${money(r.paid_amount)}</td><td>${money(r.due_amount)}</td></tr>`).join(''):'<tr><td colspan="7" class="muted">No invoices found for this period.</td></tr>';
       const recent=Array.isArray(d.recent)?d.recent:[];
-      if(el('accRecentRows'))el('accRecentRows').innerHTML=recent.length?recent.map(r=>`<tr><td><b>${esc(r.invoice_no)}</b></td><td>${esc(r.invoice_date||'—')}</td><td>${esc(r.patient_name||'—')}</td><td>${esc(r.mr_number||'—')}</td><td>${esc(r.center_name||'—')}</td><td>${money(r.net_amount)}</td><td>${money(r.paid_amount)}</td><td>${money(r.due_amount)}</td></tr>`).join(''):'<tr><td colspan="8" class="muted">No invoices found for this period.</td></tr>';
+      // Invoice ledger is independently paginated; never overwrite it with the 25-row dashboard preview.
+      if(typeof window.accLedgerReload==='function')window.accLedgerReload();
       if(status)status.textContent=`Database totals loaded • ${d.from||''} to ${d.to||''}`;
     }catch(err){console.error('Accounting dashboard error:',err);if(status)status.textContent='Unable to load accounting: '+err.message;}
   };
@@ -12827,6 +12832,38 @@ function rayyanQualitativeEntry(){
   document.addEventListener('DOMContentLoaded',()=>{
     if(window.rayyanAuth?.getUser?.())window.rayyanRefreshTodayDashboard();
   });
+})();
+</script>
+<script id="rayyan-accounting-ledger-v1">
+(function(){
+ const $=id=>document.getElementById(id);
+ const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+ const money=v=>'Rs. '+Number(v||0).toLocaleString('en-PK',{maximumFractionDigits:2});
+ let mode='all',page=1,requestId=0,total=0;
+ window.accLedgerMode=function(m){mode=m==='dues'?'dues':'all';page=1; if($('accLedgerAllDates'))$('accLedgerAllDates').checked=(mode==='dues');window.accLedgerReload();};
+ window.accLedgerClear=function(){if($('accLedgerSearch'))$('accLedgerSearch').value='';page=1;window.accLedgerReload();};
+ window.accLedgerPage=function(delta){const p=page+delta;if(p<1||p>Math.max(1,Math.ceil(total/50)))return;page=p;window.accLedgerReload();};
+ window.accLedgerReload=async function(){
+   const id=++requestId;
+   const allDates=$('accLedgerAllDates')?.checked;
+   const qs=new URLSearchParams({mode,page:String(page),q:$('accLedgerSearch')?.value||''});
+   if(!allDates){qs.set('from',$('accFrom')?.value||'');qs.set('to',$('accTo')?.value||'');}
+   if($('accAllBtn'))$('accAllBtn').className='btn '+(mode==='all'?'primary':'light');
+   if($('accDuesBtn'))$('accDuesBtn').className='btn '+(mode==='dues'?'primary':'light');
+   if($('accLedgerTitle'))$('accLedgerTitle').textContent=mode==='dues'?'Outstanding Patient Dues':'All Patient Invoices';
+   if($('accLedgerInfo'))$('accLedgerInfo').textContent='Loading invoices...';
+   try{
+     const d=await apiRequest('/api/accounting/invoices?'+qs.toString());
+     if(id!==requestId)return;
+     total=Number(d.total||0);const rows=Array.isArray(d.rows)?d.rows:[];
+     if($('accRecentRows'))$('accRecentRows').innerHTML=rows.length?rows.map(r=>`<tr><td><b>${esc(r.invoice_no)}</b></td><td>${esc(r.invoice_date||'—')}</td><td>${esc(r.patient_name||'—')}</td><td>${esc(r.mr_number||'—')}</td><td>${esc(r.ref_doctor||'SELF')}</td><td>${esc(r.center_name||'—')}</td><td>${money(r.net_amount)}</td><td>${money(r.paid_amount)}</td><td><b>${money(r.due_amount)}</b></td></tr>`).join(''):'<tr><td colspan="9" class="muted">No matching invoices.</td></tr>';
+     const pages=Math.max(1,Math.ceil(total/50));
+     if($('accLedgerPageLabel'))$('accLedgerPageLabel').textContent=`Page ${page} of ${pages}`;
+     if($('accPrevPage'))$('accPrevPage').disabled=page<=1;
+     if($('accNextPage'))$('accNextPage').disabled=page>=pages;
+     if($('accLedgerInfo'))$('accLedgerInfo').textContent=`${total.toLocaleString('en-PK')} invoices • ${allDates?'All dates':(($('accFrom')?.value||'')+' to '+($('accTo')?.value||''))}${mode==='dues'?' • Outstanding total: '+money(d.total_due):''}`;
+   }catch(e){if(id!==requestId)return;if($('accLedgerInfo'))$('accLedgerInfo').textContent='Could not load invoices: '+e.message;}
+ };
 })();
 </script>
 </body>
