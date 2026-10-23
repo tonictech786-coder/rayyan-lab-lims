@@ -3496,7 +3496,7 @@ app.post('/api/doctor-portal/reports/:id/qr-link',doctorAuth,async(req,res)=>{
     const hash=createHash('sha256').update(secret).digest('hex');
     const saved=await pool.query(`INSERT INTO report_qr_links
       (invoice_id,token_hash,selected_invoice_test_ids,created_by,expires_at)
-      VALUES($1,$2,$3::jsonb,NULL,NOW()+INTERVAL '168 hours') RETURNING id,expires_at`,
+      VALUES($1,$2,$3::jsonb,NULL,NULL) RETURNING id,expires_at`,
       [inv.rows[0].id,hash,JSON.stringify([id])]);
     await doctorLog(req,{doctorId:req.doctor.id,invoiceTestId:id,action:'CREATE_REPORT_QR',success:true});
     res.set({'Cache-Control':'no-store','Referrer-Policy':'no-referrer'});
@@ -3634,8 +3634,7 @@ async function qrEligibleTests(db,invoiceId,ids){
 app.post('/api/report-qr-links',requireAuth,requirePermission('report.view'),async(req,res)=>{
   const invoiceNo=String(req.body?.invoiceNo||'').trim();
   const ids=req.body?.invoiceTestIds;
-  const expiryHours=Number(req.body?.expiryHours??168);
-  if(!Number.isInteger(expiryHours)||expiryHours<1||expiryHours>720) return res.status(400).json({ok:false,error:'QR expiry must be 1 to 720 hours'});
+  // Patient report QR links are permanent by policy; expiryHours is ignored for legacy clients.
   if(!invoiceNo||invoiceNo.length>100||!Array.isArray(ids)||ids.length<1||ids.length>100)
     return res.status(400).json({ok:false,error:'Invoice and selected test IDs required'});
   const clean=ids.map(positiveInteger);
@@ -3656,8 +3655,8 @@ app.post('/api/report-qr-links',requireAuth,requirePermission('report.view'),asy
     const hash=createHash('sha256').update(token).digest('hex');
     const saved=await pool.query(`INSERT INTO report_qr_links
       (invoice_id,token_hash,selected_invoice_test_ids,created_by,expires_at)
-      VALUES($1,$2,$3::jsonb,$4,NOW()+($5::int*INTERVAL '1 hour')) RETURNING id,created_at,expires_at`,
-      [inv.id,hash,JSON.stringify(clean),req.user.userId,expiryHours]);
+      VALUES($1,$2,$3::jsonb,$4,NULL) RETURNING id,created_at,expires_at`,
+      [inv.id,hash,JSON.stringify(clean),req.user.userId]);
     await writeAudit(pool,req,{action:'CREATE',module:'Report QR',entityType:'report_qr_link',
       entityId:saved.rows[0].id,description:'Patient report QR link created'});
     res.set('Cache-Control','no-store');
@@ -3686,7 +3685,7 @@ app.get('/api/report-qr/:token',qrReportThrottle,async(req,res)=>{
     const {createHash}=await import('node:crypto');
     const hash=createHash('sha256').update(token).digest('hex');
     const linkResult=await pool.query(`SELECT id,invoice_id,selected_invoice_test_ids
-      FROM report_qr_links WHERE token_hash=$1 AND revoked_at IS NULL AND expires_at>NOW() LIMIT 1`,[hash]);
+      FROM report_qr_links WHERE token_hash=$1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>NOW()) LIMIT 1`,[hash]);
     if(!linkResult.rowCount)return res.status(404).json({ok:false,error:'Report unavailable'});
     const link=linkResult.rows[0];
     const ids=link.selected_invoice_test_ids;
@@ -3706,7 +3705,7 @@ app.get('/api/report-qr/:token',qrReportThrottle,async(req,res)=>{
       ORDER BY tr.invoice_test_id,tp.sort_order,tp.id`,[ids]);
     const reports=eligible.rows.map(t=>({...t,results:rows.rows.filter(r=>String(r.invoice_test_id)===String(t.id))}));
     await pool.query(`UPDATE report_qr_links SET access_count=access_count+1,last_accessed_at=NOW()
-      WHERE id=$1 AND revoked_at IS NULL AND expires_at>NOW()`,[link.id]);
+      WHERE id=$1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>NOW())`,[link.id]);
     res.json({ok:true,patient:header.rows[0],tests:reports});
   }catch(e){console.error('Patient QR view:',e);res.status(500).json({ok:false,error:'Unable to load report'});}
 });
