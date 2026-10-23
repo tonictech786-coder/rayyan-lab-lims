@@ -3696,6 +3696,43 @@ async function qrEligibleTests(db,invoiceId,ids){
     WHERE it.invoice_id=$1 AND it.id=ANY($2::bigint[]) AND ${qrApprovedSql}
     ORDER BY it.id`,[invoiceId,ids]);
 }
+// Public website report lookup: full registered phone + invoice, approved results only.
+// The website submits a regular HTML form (no CORS or browser token storage).
+app.use('/api/public/report-lookup',express.urlencoded({extended:false,limit:'4kb'}));
+const publicReportAttempts=new Map();
+function publicReportThrottle(req,res,next){
+  const now=Date.now(),ip=req.ip||req.socket?.remoteAddress||'unknown';
+  if(publicReportAttempts.size>2000)for(const [k,v] of publicReportAttempts)if(now-v.start>900000)publicReportAttempts.delete(k);
+  let v=publicReportAttempts.get(ip);
+  if(!v||now-v.start>900000){v={start:now,count:0};publicReportAttempts.set(ip,v);}
+  if(++v.count>8)return res.status(429).send('Too many attempts. Please try again later.');
+  next();
+}
+app.post('/api/public/report-lookup',publicReportThrottle,async(req,res)=>{
+  res.set({'Cache-Control':'no-store','Referrer-Policy':'no-referrer'});
+  const unavailable=()=>res.redirect(303,'https://rayyanlab.com/?report=unavailable#online-reports');
+  const invoiceNo=String(req.body?.invoiceNo||'').trim();
+  const phone=String(req.body?.phone||'').replace(/\D/g,'');
+  if(!/^INV-[A-Za-z0-9-]{1,50}$/.test(invoiceNo)||phone.length<10||phone.length>15)return unavailable();
+  try{
+    const found=await pool.query(`SELECT i.id FROM invoices i JOIN patients p ON p.id=i.patient_id
+      WHERE i.invoice_no=$1 AND REGEXP_REPLACE(COALESCE(p.phone,''),'[^0-9]','','g')=$2 LIMIT 1`,[invoiceNo,phone]);
+    if(!found.rowCount)return unavailable();
+    const invoiceId=found.rows[0].id;
+    const eligible=await pool.query(`SELECT it.id FROM invoice_tests it
+      WHERE it.invoice_id=$1 AND ${qrApprovedSql} ORDER BY it.id LIMIT 101`,[invoiceId]);
+    if(!eligible.rowCount||eligible.rowCount>100)return unavailable();
+    const ids=eligible.rows.map(row=>row.id);
+    const {randomBytes,createHash}=await import('node:crypto');
+    const token=randomBytes(32).toString('hex');
+    const hash=createHash('sha256').update(token).digest('hex');
+    // Public access has no authenticated user. created_by must permit NULL.
+    await pool.query(`INSERT INTO report_qr_links
+      (invoice_id,token_hash,selected_invoice_test_ids,created_by,expires_at)
+      VALUES($1,$2,$3::jsonb,NULL,NULL)`,[invoiceId,hash,JSON.stringify(ids)]);
+    return res.redirect(303,'/r/#'+token);
+  }catch(e){console.error('Public report lookup failed:',e);return unavailable();}
+});
 app.post('/api/report-qr-links',requireAuth,requirePermission('report.view'),async(req,res)=>{
   const invoiceNo=String(req.body?.invoiceNo||'').trim();
   const ids=req.body?.invoiceTestIds;
