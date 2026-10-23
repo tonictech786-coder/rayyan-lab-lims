@@ -2773,6 +2773,7 @@ app.get(
         `SELECT i.invoice_no,
                 TO_CHAR(i.created_at,'DD/MM/YYYY HH24:MI') AS invoice_date,
                 p.patient_name,p.mr_number,
+                COALESCE(NULLIF(BTRIM(p.ref_by),''),'SELF') AS ref_doctor,
                 COALESCE(c.center_name,p.registration_location,'Unassigned') AS center_name,
                 i.net_amount,i.paid_amount,i.due_amount
          FROM invoices i
@@ -2791,6 +2792,37 @@ app.get(
     }
   }
 );
+// ===== ACCOUNTING INVOICE LEDGER: READ-ONLY, CENTER-SCOPED =====
+app.get('/api/accounting/invoices', requireAuth, requirePermission('accounting.view'), async (req,res)=>{
+  try {
+    const admin=req.user.role==='Main Lab Admin';
+    if(!admin && !req.user.centerId) return res.status(403).json({ok:false,error:'No collection center assigned'});
+    const date=v=>/^\d{4}-\d{2}-\d{2}$/.test(String(v||''))?String(v):null;
+    const mode=String(req.query.mode||'all')==='dues'?'dues':'all';
+    const from=date(req.query.from),to=date(req.query.to);
+    if((from&&!to)||(!from&&to)|| (from&&to&&from>to)) return res.status(400).json({ok:false,error:'Invalid date range'});
+    const page=Math.max(1,Math.min(100000,parseInt(req.query.page,10)||1));
+    const size=50,offset=(page-1)*size;
+    const q=String(req.query.q||'').trim().slice(0,100);
+    const params=[admin,req.user.centerId||null,from,to,q,mode];
+    const where=`($1::boolean OR p.center_id=$2::uuid)
+      AND ($3::date IS NULL OR i.created_at >= $3::date)
+      AND ($4::date IS NULL OR i.created_at < ($4::date + INTERVAL '1 day'))
+      AND ($5='' OR i.invoice_no ILIKE '%'||$5||'%' OR p.patient_name ILIKE '%'||$5||'%' OR p.mr_number ILIKE '%'||$5||'%' OR COALESCE(p.ref_by,'') ILIKE '%'||$5||'%')
+      AND ($6='all' OR COALESCE(i.due_amount,0)>0)`;
+    const base=`FROM invoices i JOIN patients p ON p.id=i.patient_id LEFT JOIN collection_centers c ON c.id=p.center_id WHERE ${where}`;
+    const [totals,rows]=await Promise.all([
+      pool.query(`SELECT COUNT(*)::int AS total,COALESCE(SUM(i.due_amount),0)::numeric AS total_due ${base}`,params),
+      pool.query(`SELECT i.invoice_no,TO_CHAR(i.created_at,'DD/MM/YYYY HH24:MI') AS invoice_date,p.patient_name,p.mr_number,
+        COALESCE(NULLIF(BTRIM(p.ref_by),''),'SELF') AS ref_doctor,
+        COALESCE(c.center_name,p.registration_location,'Unassigned') AS center_name,
+        i.net_amount,i.paid_amount,i.due_amount ${base} ORDER BY i.created_at DESC,i.id DESC LIMIT $7 OFFSET $8`,[...params,size,offset])
+    ]);
+    res.set('Cache-Control','no-store');
+    return res.json({ok:true,mode,page,page_size:size,total:totals.rows[0].total,total_due:totals.rows[0].total_due,rows:rows.rows});
+  }catch(e){console.error('Accounting invoice ledger:',e);return res.status(500).json({ok:false,error:'Unable to load invoice ledger'});}
+});
+// ===== END ACCOUNTING INVOICE LEDGER =====
 // ===== END POINT #8 STAGE 1 =====
 
 // ===== POINT #3: RESULTS DATABASE + CENTER ISOLATION =====
