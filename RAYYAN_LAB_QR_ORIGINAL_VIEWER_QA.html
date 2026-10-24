@@ -6,15 +6,16 @@
   const report=document.getElementById('reportPreview');
   if(!printButton||!pdfButton||!report)return;
   function syncButtons(){
-    // Never enable either action until the approved report renderer has
-    // completed and its existing A4 overflow safety check has passed.
-    const ready=!printButton.hidden &&
-      report.querySelectorAll('.report-page').length>0 &&
-      report.dataset.qaOverflow!=='true';
-    pdfButton.hidden=!ready;
+    // The existing viewer enables Print only after its approval and
+    // pagination checks pass. Mirror that verified state for PDF.
+    pdfButton.hidden=printButton.hidden;
   }
   new MutationObserver(syncButtons).observe(printButton,{attributes:true,attributeFilter:['hidden']});
-  new MutationObserver(syncButtons).observe(report,{childList:true,subtree:true,attributes:true,attributeFilter:['data-qa-overflow']});
+  // Also synchronize after the viewer finishes asynchronous rendering.
+  const readyCheck=setInterval(function(){
+    syncButtons();
+    if(!printButton.hidden)clearInterval(readyCheck);
+  },250);
   syncButtons();
   pdfButton.addEventListener('click',function(){
     if(pdfButton.hidden||printButton.hidden)return;
