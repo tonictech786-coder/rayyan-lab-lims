@@ -1,14 +1,24 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>RAYYAN LAB | Approved Report</title><link rel="stylesheet" href="/rayyan-original-report.css"><style>body{background:#eee}.qr-toolbar{max-width:210mm;margin:12px auto;text-align:right}.qr-toolbar{display:flex;justify-content:flex-end;gap:9px;flex-wrap:wrap}.qr-toolbar button{padding:9px 18px;border:0;border-radius:6px;background:#145f91;color:white;font-weight:700;cursor:pointer}.qr-toolbar button:disabled{opacity:.55;cursor:wait}#reportPreview{width:210mm;max-width:none;margin:auto;background:white}#reportPreview .report-page{box-shadow:0 1px 8px #0002}@page{size:A4;margin:0}@media print{.qr-toolbar,#qrMessage{display:none!important}body{background:white}#reportPreview .report-page{box-shadow:none!important;margin:0!important}}</style></head><body><div class="qr-toolbar"><button id="qrDownloadPdf" type="button" hidden>Download PDF</button><button id="qrPrint" type="button" hidden>Print Report</button></div><p id="qrMessage">Verifying approved report…</p><div id="reportPreview"></div><script src="/rayyan-qr-encoder.js"></script><script src="/rayyan-original-report.js"></script><script src="/rayyan-qr-original-viewer.js"></script><script>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>RAYYAN LAB | Approved Report</title><link rel="stylesheet" href="/rayyan-original-report.css"><style>body{background:#eee}.qr-toolbar{max-width:210mm;margin:12px auto;text-align:right}.qr-toolbar{display:flex!important;visibility:visible!important;position:relative;z-index:1000;justify-content:flex-end;gap:9px;flex-wrap:wrap}.qr-toolbar button:not([hidden]){display:inline-block!important;visibility:visible!important;opacity:1!important}.qr-toolbar button[hidden]{display:none!important}.qr-toolbar button{padding:9px 18px;border:0;border-radius:6px;background:#145f91;color:white;font-weight:700;cursor:pointer}.qr-toolbar button:disabled{opacity:.55;cursor:wait}#reportPreview{width:210mm;max-width:none;margin:auto;background:white}#reportPreview .report-page{box-shadow:0 1px 8px #0002}@page{size:A4;margin:0}@media print{.qr-toolbar,#qrMessage{display:none!important}body{background:white}#reportPreview .report-page{box-shadow:none!important;margin:0!important}}</style></head><body><div class="qr-toolbar"><button id="qrDownloadPdf" type="button" hidden>Download PDF</button><button id="qrPrint" type="button" hidden>Print Report</button></div><p id="qrMessage">Verifying approved report…</p><div id="reportPreview"></div><script src="/rayyan-qr-encoder.js"></script><script src="/rayyan-original-report.js"></script><script src="/rayyan-qr-original-viewer.js"></script><script>
 (function(){
-  const printButton=document.getElementById("qrPrint");
-  const pdfButton=document.getElementById("qrDownloadPdf");
-  if(!printButton||!pdfButton)return;
-  function syncVisibility(){pdfButton.hidden=printButton.hidden;}
-  new MutationObserver(syncVisibility).observe(printButton,{attributes:true,attributeFilter:["hidden"]});
-  syncVisibility();
-  pdfButton.addEventListener("click",function(){
-    if(printButton.hidden)return;
-    window.alert("To download your report, select Save as PDF as the printer/destination, then click Save.");
+  'use strict';
+  const printButton=document.getElementById('qrPrint');
+  const pdfButton=document.getElementById('qrDownloadPdf');
+  const report=document.getElementById('reportPreview');
+  if(!printButton||!pdfButton||!report)return;
+  function syncButtons(){
+    // Never enable either action until the approved report renderer has
+    // completed and its existing A4 overflow safety check has passed.
+    const ready=!printButton.hidden &&
+      report.querySelectorAll('.report-page').length>0 &&
+      report.dataset.qaOverflow!=='true';
+    pdfButton.hidden=!ready;
+  }
+  new MutationObserver(syncButtons).observe(printButton,{attributes:true,attributeFilter:['hidden']});
+  new MutationObserver(syncButtons).observe(report,{childList:true,subtree:true,attributes:true,attributeFilter:['data-qa-overflow']});
+  syncButtons();
+  pdfButton.addEventListener('click',function(){
+    if(pdfButton.hidden||printButton.hidden)return;
+    alert('In the print window, choose Save as PDF as the destination, then Save.');
     printButton.click();
   });
 })();
