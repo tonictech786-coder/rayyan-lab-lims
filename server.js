@@ -3696,6 +3696,51 @@ async function qrEligibleTests(db,invoiceId,ids){
     WHERE it.invoice_id=$1 AND it.id=ANY($2::bigint[]) AND ${qrApprovedSql}
     ORDER BY it.id`,[invoiceId,ids]);
 }
+// Website report lookup QA: existing report viewer, no new renderer.
+// Invoice + registered phone verification. No raw token stored in database.
+app.use('/api/public/report-lookup',express.urlencoded({extended:false,limit:'4kb'}));
+const websiteLookupAttempts=new Map();
+function websiteLookupThrottle(req,res,next){
+  const now=Date.now(),key=req.ip||req.socket?.remoteAddress||'unknown';
+  if(websiteLookupAttempts.size>2000){for(const [k,v] of websiteLookupAttempts)if(now-v.start>900000)websiteLookupAttempts.delete(k);}
+  let v=websiteLookupAttempts.get(key);
+  if(!v||now-v.start>900000){v={start:now,count:0};websiteLookupAttempts.set(key,v);}
+  if(++v.count>8){res.set('Retry-After','900');return res.status(429).send('Too many attempts. Please try again later.');}
+  next();
+}
+function normalizePkMobile(v){
+  const digits=String(v||'').replace(/\D/g,'');
+  const local=digits.startsWith('0092')?'0'+digits.slice(4):digits.startsWith('92')?'0'+digits.slice(2):digits;
+  return /^03\d{9}$/.test(local)?local:null;
+}
+app.post('/api/public/report-lookup',websiteLookupThrottle,async(req,res)=>{
+  res.set({'Cache-Control':'no-store','Referrer-Policy':'no-referrer'});
+  const unavailable=()=>res.redirect(303,'https://rayyanlab.com/?report=unavailable#online-reports');
+  const invoiceNo=String(req.body?.invoiceNo||'').trim();
+  const phone=normalizePkMobile(req.body?.phone);
+  if(!/^INV-[A-Za-z0-9-]{1,50}$/.test(invoiceNo)||!phone)return unavailable();
+  try{
+    const found=await pool.query(`SELECT i.id,p.phone FROM invoices i JOIN patients p ON p.id=i.patient_id
+      WHERE i.invoice_no=$1 LIMIT 1`,[invoiceNo]);
+    if(found.rowCount!==1||normalizePkMobile(found.rows[0].phone)!==phone)return unavailable();
+    const invoiceId=found.rows[0].id;
+    // Do not allow public lookup to bypass an administrator-revoked report link.
+    const revoked=await pool.query('SELECT 1 FROM report_qr_links WHERE invoice_id=$1 AND revoked_at IS NOT NULL LIMIT 1',[invoiceId]);
+    if(revoked.rowCount)return unavailable();
+    // Do not publish a partial invoice: every invoice test must be fully approved.
+    const eligible=await pool.query(`SELECT it.id, (${qrApprovedSql}) AS approved
+      FROM invoice_tests it WHERE it.invoice_id=$1 ORDER BY it.id LIMIT 101`,[invoiceId]);
+    if(!eligible.rowCount||eligible.rowCount>100||eligible.rows.some(row=>!row.approved))return unavailable();
+    const ids=eligible.rows.map(row=>row.id);
+    const {randomBytes,createHash}=await import('node:crypto');
+    const token=randomBytes(32).toString('hex');
+    const hash=createHash('sha256').update(token).digest('hex');
+    await pool.query(`INSERT INTO report_qr_links
+      (invoice_id,token_hash,selected_invoice_test_ids,created_by,expires_at)
+      VALUES($1,$2,$3::jsonb,NULL,NULL)`,[invoiceId,hash,JSON.stringify(ids)]);
+    return res.redirect(303,'/r/#'+token);
+  }catch(e){console.error('Website report lookup error:',e);return unavailable();}
+});
 app.post('/api/report-qr-links',requireAuth,requirePermission('report.view'),async(req,res)=>{
   const invoiceNo=String(req.body?.invoiceNo||'').trim();
   const ids=req.body?.invoiceTestIds;
