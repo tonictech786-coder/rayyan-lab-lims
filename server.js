@@ -1632,6 +1632,35 @@ function validateSortOrder(value) {
   return Number.isInteger(n) && n >= 0 ? n : null;
 }
 
+// Website Test Directory QA: public, read-only, active tests only.
+// Rates are sourced directly from Rate Master (tests.rate); no patient data.
+app.get('/api/public/tests', async (req,res)=>{
+  res.set('Cache-Control','no-store');
+  // Explicit public-site CORS; do not broaden authenticated API CORS policy.
+  const origin=req.get('Origin');
+  if(origin==='https://rayyanlab.com' || origin==='https://www.rayyanlab.com'){
+    res.set('Access-Control-Allow-Origin',origin);
+    res.set('Vary','Origin');
+  }
+  try{
+    const result=await pool.query(`
+      SELECT code,name,department,category,sample,rate
+      FROM tests
+      WHERE active=true
+      ORDER BY name ASC
+      LIMIT 1000
+    `);
+    return res.json({ok:true,tests:result.rows.map(t=>({
+      code:t.code,name:t.name,department:t.department,
+      category:t.category,sample:t.sample,
+      rate:t.rate===null?null:Number(t.rate)
+    }))});
+  }catch(e){
+    console.error('Public test directory error:',e);
+    return res.status(503).json({ok:false,error:'Test directory temporarily unavailable'});
+  }
+});
+
 app.get('/api/tests', requireAuth, async (req,res)=>{
   const q=String(req.query.q||'').trim();
   const all=String(req.query.all||'')==='1';
