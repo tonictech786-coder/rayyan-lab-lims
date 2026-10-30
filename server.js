@@ -3850,6 +3850,40 @@ app.get('/api/report-qr/:token',qrReportThrottle,async(req,res)=>{
 });
 // New QR links use /r/#token so the initial HTML request contains no token.
 // Existing legacy /r/:token links redirect for backward compatibility; their first request still contains the token.
+
+// QR PDF QA: use the unchanged, approved /r/ report renderer.
+// Requires Puppeteer/Chrome in the QA hosting environment.
+app.get('/api/report-qr-pdf/:token',qrReportThrottle,async(req,res)=>{
+  res.set({'Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff'});
+  const token=String(req.params.token||'');
+  if(!/^[a-f0-9]{64}$/.test(token))return res.status(404).json({ok:false,error:'Report unavailable'});
+  let browser;
+  try{
+    const {createHash}=await import('node:crypto');
+    const hash=createHash('sha256').update(token).digest('hex');
+    const row=await pool.query(`SELECT invoice_id,selected_invoice_test_ids FROM report_qr_links
+      WHERE token_hash=$1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>NOW()) LIMIT 1`,[hash]);
+    if(!row.rowCount)return res.status(404).json({ok:false,error:'Report unavailable'});
+    const {invoice_id,selected_invoice_test_ids:ids}=row.rows[0];
+    if(!Array.isArray(ids)||!ids.length||ids.length>100||ids.some(x=>!positiveInteger(x))||
+       new Set(ids.map(String)).size!==ids.length)return res.status(404).json({ok:false,error:'Report unavailable'});
+    const eligible=await qrEligibleTests(pool,invoice_id,ids);
+    if(eligible.rowCount!==ids.length)return res.status(404).json({ok:false,error:'Report unavailable'});
+    const puppeteer=(await import('puppeteer')).default;
+    browser=await puppeteer.launch({headless:true,args:['--no-sandbox','--disable-setuid-sandbox','--disable-dev-shm-usage']});
+    const page=await browser.newPage();
+    await page.setViewport({width:1000,height:1400,deviceScaleFactor:1});
+    const origin='http://127.0.0.1:'+(process.env.PORT||3000);
+    await page.goto(origin+'/r/#'+token,{waitUntil:'networkidle0',timeout:25000});
+    await page.waitForFunction(()=>document.getElementById('reportPreview')?.dataset.pdfReady==='true',{timeout:20000});
+    const pdf=await page.pdf({format:'A4',printBackground:true,preferCSSPageSize:true,margin:{top:0,right:0,bottom:0,left:0}});
+    if(pdf.length<1000||Buffer.from(pdf).subarray(0,5).toString()!=='%PDF-')throw Error('Invalid PDF');
+    res.set({'Content-Type':'application/pdf','Content-Disposition':'attachment; filename="RAYYAN_LAB_Report.pdf"','Content-Length':String(pdf.length)});
+    return res.end(pdf);
+  }catch(e){console.error('QR PDF QA failure:',e.name);return res.status(503).json({ok:false,error:'PDF service unavailable'});}
+  finally{if(browser)await browser.close().catch(()=>{});}
+});
+
 app.get('/r/:token',(req,res)=>{
   res.set({'Cache-Control':'no-store','Referrer-Policy':'no-referrer'});
   if(!/^[a-f0-9]{64}$/.test(req.params.token))return res.status(404).send('Report unavailable');
