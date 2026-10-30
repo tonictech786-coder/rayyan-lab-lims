@@ -240,6 +240,7 @@ async function render(reports,host,secureQR){
  global.__rayyanApprovedDate=date?date.toLocaleDateString('en-GB'):'—';
  const patientData={name:p.patient_name,title:p.title||'',father:p.father_husband,age:p.age,gender:p.gender,mr:p.mr_number,phone:p.phone,cnic:p.cnic,regLocation:p.registration_location,regDate:p.registration_date?new Date(p.registration_date).toLocaleDateString('en-GB'):'—',doctor:p.ref_by};
  activeRecord={patientData,invoiceNo:invoice};currentResults={};rayyanReportParameterCache.clear();
+ const interpretationEntries=[];
  const tests=reports.map((r,i)=>{
   const key='qr_approved_'+i;
   const params=[];
@@ -248,6 +249,7 @@ async function render(reports,host,secureQR){
    const idx=params.length;
    params.push([asText(x.parameter_name),asText(x.unit)||'—',referenceFor(p.gender,x)]);
    currentResults[key+'_'+idx]={result:asText(x.result_value),status:'approved'};
+   if(asText(x.interpretation))interpretationEntries.push({test:asText(r.name),parameter:asText(x.parameter_name),content:asText(x.interpretation)});
   }
   if(!params.length)throw Error('Empty approved test');
   rayyanReportParameterCache.set(key,params);
@@ -273,6 +275,50 @@ async function render(reports,host,secureQR){
    });
    return {pages,bad};
   };
+
+ function appendInterpretationPages(){
+  if(!interpretationEntries.length)return;
+  const tmp=document.createElement('div');
+  tmp.style.cssText='position:absolute;left:-20000px;top:0;width:210mm;visibility:hidden;pointer-events:none;';
+  tmp.className=host.className;
+  document.body.appendChild(tmp);
+  const safeText=raw=>{
+   const d=document.createElement('div');
+   d.innerHTML=String(raw).replace(/<br\\s*\\/?>/gi,'\\n').replace(/<\\/p>/gi,'\\n');
+   return d.textContent||'';
+  };
+  const pageHtml=(title,body)=>'<div class="report-page"><div class="report-page-main">'+reportHeaderHtml()+
+   '<div class="report-section"><h3>Interpretation</h3><div style="padding:12px 18px;font-size:12px;line-height:1.55;overflow-wrap:anywhere">'+
+   '<b>'+escapeHtml(title)+'</b><div style="white-space:pre-wrap;margin-top:8px">'+escapeHtml(body)+'</div></div></div>'+
+   '</div>'+reportFooterHtml()+'</div>';
+  const fits=(title,body)=>{
+   tmp.innerHTML=pageHtml(title,body);
+   const p=tmp.querySelector('.report-page'),f=p.querySelector('.report-footer-block'),sec=p.querySelector('.report-section');
+   return sec.getBoundingClientRect().bottom+6<=f.getBoundingClientRect().top&&
+     f.getBoundingClientRect().bottom<=p.getBoundingClientRect().bottom+1;
+  };
+  try{
+   for(const entry of interpretationEntries){
+    const title=entry.test+' — '+entry.parameter;
+    const words=safeText(entry.content).trim().split(/\\s+/).filter(Boolean);
+    let part='';
+    for(const word of words){
+     const candidate=part?part+' '+word:word;
+     if(fits(title,candidate)){part=candidate;continue;}
+     if(part){host.insertAdjacentHTML('beforeend',pageHtml(title,part));part='';}
+     if(fits(title,word)){part=word;continue;}
+     // Extremely long unbroken text is split to keep A4 geometry safe.
+     let chunk='';
+     for(const char of word){
+      if(!fits(title,chunk+char)){if(!chunk)throw Error('Interpretation exceeds A4');host.insertAdjacentHTML('beforeend',pageHtml(title,chunk));chunk='';}
+      chunk+=char;
+     }
+     part=chunk;
+    }
+    if(part)host.insertAdjacentHTML('beforeend',pageHtml(title,part));
+   }
+  }finally{tmp.remove();}
+ }
   buildPackedReportPages(tests);
   let state=findOverflow();
   if(state.bad.length){
@@ -280,6 +326,8 @@ async function render(reports,host,secureQR){
    buildPackedReportPages(tests);
    state=findOverflow();
   }
+  if(!state.bad.length)appendInterpretationPages();
+  state=findOverflow();
   host.dataset.paginationOverflow=state.bad.length?'true':'false';
   if(state.bad.length)console.warn('QR A4 fit diagnostic (no patient data):',state.bad);
   return {pages:state.pages.length,oversized:state.bad};
