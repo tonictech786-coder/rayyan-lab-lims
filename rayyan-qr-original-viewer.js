@@ -31,5 +31,12 @@ try{
   return;
  }
  message.hidden=true;print.hidden=false;print.addEventListener('click',()=>window.print());
+ host.dataset.pdfReady='true';
+ const download=document.getElementById('qrDownloadPdf'),share=document.getElementById('qrSharePdf');
+ const pdfUrl='/api/report-qr-pdf/'+encodeURIComponent(token);
+ const getPdf=async()=>{const r=await fetch(pdfUrl,{cache:'no-store',credentials:'omit'});if(!r.ok)throw Error('PDF unavailable');const b=await r.blob();if(b.type!=='application/pdf'||b.size<1000)throw Error('Invalid PDF');return b;};
+ const savePdf=b=>{const u=URL.createObjectURL(b),a=document.createElement('a');a.href=u;a.download='RAYYAN_LAB_Report.pdf';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),60000);};
+ if(download){download.hidden=false;download.onclick=async()=>{download.disabled=true;try{savePdf(await getPdf());}catch(e){message.textContent='PDF download temporarily unavailable.';message.hidden=false;}finally{download.disabled=false;}};}
+ if(share){share.hidden=false;share.onclick=async()=>{share.disabled=true;try{const b=await getPdf(),f=new File([b],'RAYYAN_LAB_Report.pdf',{type:'application/pdf'});if(navigator.canShare?.({files:[f]}))await navigator.share({files:[f],title:'RAYYAN LAB Report'});else savePdf(b);}catch(e){if(e.name!=='AbortError'){message.textContent='PDF sharing unavailable. Try Download PDF.';message.hidden=false;}}finally{share.disabled=false;}};}
 }catch(e){host.replaceChildren();message.textContent='This approved report cannot be displayed. Please contact RAYYAN LAB.';console.error('QR QA:',e.message);}
 })();
