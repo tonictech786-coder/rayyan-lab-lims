@@ -40,7 +40,7 @@ input{border-radius:11px;max-width:none}
 #listing .tablewrap{display:none}
 @media(max-width:650px){main{padding:0 12px;margin:16px auto}.panel{padding:17px;border-radius:15px}.doctor-stats{gap:7px}.doctor-stat{padding:11px}.doctor-stat strong{font-size:20px}.doctor-card{padding:13px}.doctor-test{align-items:flex-start}.doctor-card h3{font-size:16px}}
 @media print{#doctorPortalModernQA{display:none}#listing{display:none!important}header{display:none!important}}
-</style></head><body><header><div><h1>RAYYAN LAB</h1><small>Secure Doctor Portal · Approved Reports Only</small></div><button id="logout" class="secondary hidden">Sign out</button></header><main><p id="status" role="status" aria-live="polite"></p><section id="login" class="panel"><h2>Doctor Sign In</h2><form id="loginForm"><label for="username">Username</label><input id="username" autocomplete="username" required maxlength="100"><label for="password">Password</label><input id="password" type="password" autocomplete="current-password" required><div><button id="loginBtn" type="submit">Sign In</button></div></form><p class="muted">Only your assigned patients' fully approved results will be available.</p></section><section id="listing" class="panel hidden"><div class="doctor-toolbar"><div><h2 id="welcome">Patient Reports</h2><p class="muted" style="margin:0">Your patients · invoice-wise test progress</p></div><button id="refresh" class="secondary">↻ Refresh</button></div><div id="doctorStats" class="doctor-stats" aria-label="Patient statistics"></div><label for="historySearch">Search approved patient history</label><input id="historySearch" placeholder="MR, patient, invoice or test" autocomplete="off"><p id="historyCount" class="muted"></p><p id="empty" class="muted hidden">No assigned patient invoices are available for your account. Contact RAYYAN LAB to verify doctor-patient assignment.</p><div id="doctorCards" class="doctor-cards"></div><div class="tablewrap"><table><thead><tr><th>Invoice</th><th>MR Number</th><th>Patient</th><th>Test</th><th>Approved</th><th></th></tr></thead><tbody id="rows"></tbody></table></div></section><section id="report" class="panel hidden"><button id="backBtn" class="secondary">← Back to reports</button><div id="reportPreview"></div><button id="printBtn">Print Report</button><button id="savePdfBtn" class="secondary">Save PDF</button></section></main><script src="/rayyan-invoice-qr.js"></script><script src="/rayyan-original-report.js"></script><script src="/rayyan-doctor-shared-adapter.js"></script><script>
+</style><style id="doctorCombinedQA">#reportPreview .doctor-pending-summary{margin:12px 0;padding:9px 12px;border:1px solid #d5e1ed;border-left:4px solid #ba862e;background:#fffaf0;break-inside:avoid}#reportPreview .doctor-pending-summary h3{font-size:13px;margin:0 0 6px}#reportPreview .doctor-pending-summary p{font-size:11px;margin:4px 0}#reportPreview .doctor-pending-only{padding-top:22mm!important}@media print{#reportPreview .report-page{height:296.5mm!important;min-height:296.5mm!important;max-height:296.5mm!important}#reportPreview .report-page:last-child{break-after:auto!important;page-break-after:auto!important}}</style></head><body><header><div><h1>RAYYAN LAB</h1><small>Secure Doctor Portal · Approved Reports Only</small></div><button id="logout" class="secondary hidden">Sign out</button></header><main><p id="status" role="status" aria-live="polite"></p><section id="login" class="panel"><h2>Doctor Sign In</h2><form id="loginForm"><label for="username">Username</label><input id="username" autocomplete="username" required maxlength="100"><label for="password">Password</label><input id="password" type="password" autocomplete="current-password" required><div><button id="loginBtn" type="submit">Sign In</button></div></form><p class="muted">Only your assigned patients' fully approved results will be available.</p></section><section id="listing" class="panel hidden"><div class="doctor-toolbar"><div><h2 id="welcome">Patient Reports</h2><p class="muted" style="margin:0">Your patients · invoice-wise test progress</p></div><button id="refresh" class="secondary">↻ Refresh</button></div><div id="doctorStats" class="doctor-stats" aria-label="Patient statistics"></div><label for="historySearch">Search approved patient history</label><input id="historySearch" placeholder="MR, patient, invoice or test" autocomplete="off"><p id="historyCount" class="muted"></p><p id="empty" class="muted hidden">No assigned patient invoices are available for your account. Contact RAYYAN LAB to verify doctor-patient assignment.</p><div id="doctorCards" class="doctor-cards"></div><div class="tablewrap"><table><thead><tr><th>Invoice</th><th>MR Number</th><th>Patient</th><th>Test</th><th>Approved</th><th></th></tr></thead><tbody id="rows"></tbody></table></div></section><section id="report" class="panel hidden"><button id="backBtn" class="secondary">← Back to reports</button><div id="reportPreview"></div><button id="printBtn">Print Report</button><button id="savePdfBtn" class="secondary">Save PDF</button></section></main><script src="/rayyan-invoice-qr.js"></script><script src="/rayyan-original-report.js"></script><script src="/rayyan-doctor-shared-adapter.js"></script><script>
 'use strict';let token=null,doctor=null,historyRows=[],sessionVersion=0,reportVersion=0;const $=id=>document.getElementById(id);const show=(id,yes)=>$(id).classList.toggle('hidden',!yes);function status(msg,error=false){$('status').textContent=msg;$('status').className=error?'error':'ok'}function cell(tr,value){const td=document.createElement('td');td.textContent=value==null?'—':String(value);tr.append(td);return td}function meta(label,value){const box=document.createElement('div'),strong=document.createElement('strong');strong.textContent=label;box.append(strong,document.createTextNode(value==null?'—':String(value)));$('reportMeta').append(box)}async function api(url,options={}){const headers={'Accept':'application/json',...(options.body?{'Content-Type':'application/json'}:{}),...(token?{'Authorization':'Bearer '+token}:{})};let r;try{r=await fetch(url,{...options,headers,cache:'no-store'})}catch{throw Error('Cannot reach the test server. Check that it is running.')}let data;try{data=await r.json()}catch{throw Error('Unexpected server response ('+r.status+')')}if(!r.ok){if(r.status===401&&token){signout();}throw Error(data.error||'Request failed ('+r.status+')')}return data}function signout(){sessionVersion++;reportVersion++;token=null;doctor=null;historyRows=[];$('rows').replaceChildren();$('doctorCards').replaceChildren();$('doctorStats').replaceChildren();$('reportPreview').replaceChildren();$('printBtn').disabled=true;$('savePdfBtn').disabled=true;show('login',true);show('listing',false);show('report',false);show('logout',false);$('password').value='';status('')}async function loadList(){status('');const version=sessionVersion;const data=await api('/api/doctor-portal/invoice-progress');if(version!==sessionVersion||!token)return;historyRows=data.invoices||[];renderHistory();show('listing',true);show('report',false)}function renderHistory(){
  const query=($('historySearch').value||'').trim().toLowerCase();
  const filtered=historyRows.filter(x=>[x.invoiceNo,x.mrNumber,x.patientName,...(x.tests||[]).map(t=>t.testName)].some(v=>String(v||'').toLowerCase().includes(query)));
@@ -69,18 +69,67 @@ input{border-radius:11px;max-width:none}
   for(const t of tests){
    const row=document.createElement('div');row.className='doctor-test';
    const title=document.createElement('span');title.textContent=t.testName||'Test';row.append(title);
-   if(t.reportAvailable){
-    const btn=document.createElement('button');btn.textContent='View report';btn.addEventListener('click',()=>openReport(t.invoiceTestId));row.append(btn);
-   }else{
-    const status=document.createElement('em');status.textContent=t.status==='Saved'?'Results saved · awaiting approval':'Pending';row.append(status);
-   }
+   const state=document.createElement('em');state.textContent=t.reportAvailable?'Approved':(t.status==='Saved'?'Saved · awaiting approval':'Pending');row.append(state);
    list.append(row);
   }
+  const view=document.createElement('button');view.textContent='View Complete Report';view.style.marginTop='14px';view.addEventListener('click',()=>openInvoice(item.invoiceId));card.append(view);
   card.append(list);cards.append(card);
  }
  show('empty',!filtered.length);
 }
-async function openReport(id){const session=sessionVersion,request=++reportVersion;try{status('');$('printBtn').disabled=true;$('savePdfBtn').disabled=true;$('reportPreview').replaceChildren();const data=await api('/api/doctor-portal/reports/'+encodeURIComponent(id));if(session!==sessionVersion||request!==reportVersion||!token)return;show('listing',false);show('report',true);const qrData=await api('/api/doctor-portal/reports/'+encodeURIComponent(id)+'/qr-link',{method:'POST'});if(session!==sessionVersion||request!==reportVersion||!token)return;await renderReport(data.report,new URL(qrData.path,location.origin).href);if(session!==sessionVersion||request!==reportVersion||!token){$('reportPreview').replaceChildren();$('printBtn').disabled=true;$('savePdfBtn').disabled=true;}}catch(e){if(session===sessionVersion&&request===reportVersion){$('reportPreview').replaceChildren();$('printBtn').disabled=true;$('savePdfBtn').disabled=true;status(e.message,true)}}}async function renderReport(r,secureQrUrl){
+async function openInvoice(id){
+ const session=sessionVersion,request=++reportVersion;
+ try{
+  status('');$('printBtn').disabled=true;$('savePdfBtn').disabled=true;$('reportPreview').replaceChildren();
+  const data=await api('/api/doctor-portal/invoices/'+encodeURIComponent(id)+'/combined');
+  if(session!==sessionVersion||request!==reportVersion||!token)return;
+  show('listing',false);show('report',true);
+  if(data.reports.length){
+   if(!data.qrPath)throw Error('Secure invoice QR unavailable');
+   const url=new URL(data.qrPath,location.origin).href;
+   const qr=window.rayyanDynamicQR(url);
+   const result=await window.RayyanOriginalReport.render(data.reports,$('reportPreview'),qr);
+   if(result.oversized?.length||$('reportPreview').dataset.paginationOverflow==='true')throw Error('Report exceeds printable A4 area');
+  }else{
+   const page=document.createElement('div');page.className='report-page doctor-pending-only';
+   const main=document.createElement('div');main.className='report-page-main';
+   const heading=document.createElement('h2');heading.textContent='RAYYAN LAB — Invoice Status';main.append(heading);
+   const info=document.createElement('p');info.textContent='No approved reports are available yet for this invoice.';main.append(info);
+   page.append(main);$('reportPreview').append(page);
+  }
+  appendPending(data.pending||[]);
+  if(session!==sessionVersion||request!==reportVersion||!token){$('reportPreview').replaceChildren();return;}
+  const ready=$('reportPreview').querySelector('.report-page');
+  $('printBtn').disabled=!ready;$('savePdfBtn').disabled=!ready;
+ }catch(e){if(session===sessionVersion&&request===reportVersion){$('reportPreview').replaceChildren();$('printBtn').disabled=true;$('savePdfBtn').disabled=true;status(e.message,true)}}
+}
+function appendPending(pending){
+ if(!pending.length)return;
+ const host=$('reportPreview'),pages=[...host.querySelectorAll(':scope > .report-page')];
+ if(!pages.length)return;
+ const section=document.createElement('section');section.className='doctor-pending-summary';
+ const h=document.createElement('h3');h.textContent='Tests Awaiting Approval';section.append(h);
+ for(const item of pending){
+  const row=document.createElement('p');row.textContent=(item.testName||'Test')+' — '+(item.status==='Saved'?'Saved; awaiting approval':'Pending');section.append(row);
+ }
+ let page=pages[pages.length-1],main=page.querySelector(':scope > .report-page-main');
+ main.append(section);
+ const footer=page.querySelector(':scope > .report-footer-block');
+ if(footer&&section.getBoundingClientRect().bottom>footer.getBoundingClientRect().top-6){
+  section.remove();
+  const extra=document.createElement('div');extra.className='report-page';
+  const nextMain=document.createElement('div');nextMain.className='report-page-main';
+  const originalHeader=pages[0].querySelector('.letterhead-header');
+  const originalMeta=pages[0].querySelector('.report-meta');
+  if(originalHeader)nextMain.append(originalHeader.cloneNode(true));
+  if(originalMeta)nextMain.append(originalMeta.cloneNode(true));
+  nextMain.append(section);extra.append(nextMain);
+  if(footer)extra.append(footer.cloneNode(true));
+  host.append(extra);
+  if(extra.querySelector('.report-footer-block')&&section.getBoundingClientRect().bottom>extra.querySelector('.report-footer-block').getBoundingClientRect().top-6)throw Error('Pending status exceeds A4 printable area');
+ }
+}
+async function renderReport(r,secureQrUrl){
  const btn=$('printBtn'),pdf=$('savePdfBtn');btn.disabled=true;pdf.disabled=true;
  try{await window.RayyanDoctorShared.renderApproved(r,$('reportPreview'),secureQrUrl);}
  finally{const ready=$('reportPreview').querySelector('.report-page')&&$('reportPreview').dataset.paginationOverflow!=='true';btn.disabled=!ready;pdf.disabled=!ready;}
