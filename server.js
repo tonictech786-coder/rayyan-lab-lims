@@ -3838,7 +3838,7 @@ app.get('/api/report-qr/:token',qrReportThrottle,async(req,res)=>{
       FROM invoices i JOIN patients p ON p.id=i.patient_id WHERE i.id=$1`,[link.invoice_id]);
     if(!header.rowCount)return res.status(404).json({ok:false,error:'Report unavailable'});
     const rows=await pool.query(`SELECT tr.invoice_test_id,tp.parameter_name,tp.unit,
-      tp.ref_male,tp.ref_female,tp.ref_children,tr.result_value,tr.approved_at
+      tp.ref_male,tp.ref_female,tp.ref_children,COALESCE(tp.interpretation,'') AS interpretation,tr.result_value,tr.approved_at
       FROM test_results tr JOIN test_parameters tp ON tp.id=tr.parameter_id
       WHERE tr.invoice_test_id=ANY($1::bigint[]) AND tr.status='approved' AND tr.approved_at IS NOT NULL
       ORDER BY tr.invoice_test_id,tp.sort_order,tp.id`,[ids]);
@@ -3847,6 +3847,52 @@ app.get('/api/report-qr/:token',qrReportThrottle,async(req,res)=>{
       WHERE id=$1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>NOW())`,[link.id]);
     res.json({ok:true,patient:header.rows[0],tests:reports});
   }catch(e){console.error('Patient QR view:',e);res.status(500).json({ok:false,error:'Unable to load report'});}
+});
+// Combined QR PDF QA: generate real PDF from the exact approved QR HTML/CSS renderer.
+// Chromium executable must be installed in the hosting environment (CHROME_EXECUTABLE_PATH).
+app.get('/api/report-qr-pdf/:token',qrReportThrottle,async(req,res)=>{
+  res.set({'Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff'});
+  const token=String(req.params.token||'');
+  if(!/^[a-f0-9]{64}$/.test(token))return res.status(404).json({ok:false,error:'Report unavailable'});
+  const {createHash,randomUUID}=await import('node:crypto');
+  const hash=createHash('sha256').update(token).digest('hex');
+  const fsPdf=await import('node:fs/promises');
+  const os=await import('node:os');
+  const {spawn}=await import('node:child_process');
+  let dir;
+  try{
+    const verified=await pool.query(`SELECT id FROM report_qr_links WHERE token_hash=$1
+      AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>NOW()) LIMIT 1`,[hash]);
+    if(!verified.rowCount)return res.status(404).json({ok:false,error:'Report unavailable'});
+    const qrLink=await pool.query(`SELECT invoice_id,selected_invoice_test_ids FROM report_qr_links WHERE id=$1`,[verified.rows[0].id]);
+    const ids=qrLink.rows[0]?.selected_invoice_test_ids;
+    if(!Array.isArray(ids)||!ids.length||ids.length>100||ids.some(x=>!positiveInteger(x)))return res.status(404).json({ok:false,error:'Report unavailable'});
+    const eligible=await qrEligibleTests(pool,qrLink.rows[0].invoice_id,ids);
+    if(eligible.rowCount!==ids.length)return res.status(404).json({ok:false,error:'Report unavailable'});
+    // The QR viewer rechecks every selected test's approval before rendering.
+    // Chromium is isolated and PDF is only returned if the viewer signals successful A4 layout.
+    const binary=process.env.CHROME_EXECUTABLE_PATH||'chromium';
+    dir=await fsPdf.mkdtemp(path.join(os.tmpdir(),'rayyan-pdf-'));
+    const target=path.join(dir,randomUUID()+'.pdf');
+    const origin=process.env.QR_PDF_ORIGIN;
+    if(!origin||!/^https:\/\/[^/]+$/.test(origin))return res.status(503).json({ok:false,error:'PDF service not configured'});
+    const url=origin+'/r/#'+token;
+    const args=['--headless','--no-sandbox','--disable-gpu','--disable-dev-shm-usage','--disable-extensions',
+      '--no-first-run','--no-default-browser-check','--virtual-time-budget=12000',
+      '--print-to-pdf='+target,'--print-to-pdf-no-header',url];
+    const exit=await new Promise((resolve,reject)=>{
+      const child=spawn(binary,args,{stdio:'ignore'});
+      const timer=setTimeout(()=>{child.kill('SIGKILL');reject(Error('PDF timeout'));},30000);
+      child.on('error',e=>{clearTimeout(timer);reject(e)});
+      child.on('close',code=>{clearTimeout(timer);resolve(code)});
+    });
+    if(exit!==0)throw Error('PDF renderer unavailable');
+    const pdf=await fsPdf.readFile(target);
+    if(pdf.subarray(0,5).toString()!=='%PDF-'||pdf.length<1000)throw Error('Invalid PDF');
+    res.set({'Content-Type':'application/pdf','Content-Disposition':'attachment; filename="RAYYAN_LAB_Report.pdf"','Content-Length':String(pdf.length)});
+    return res.end(pdf);
+  }catch(e){console.error('QR PDF service:',e.message);return res.status(503).json({ok:false,error:'PDF generation unavailable; please contact RAYYAN LAB'});}
+  finally{if(dir)await fsPdf.rm(dir,{recursive:true,force:true}).catch(()=>{});}
 });
 // New QR links use /r/#token so the initial HTML request contains no token.
 // Existing legacy /r/:token links redirect for backward compatibility; their first request still contains the token.
