@@ -2555,3 +2555,8 @@ body{font-family:Arial,sans-serif;color:#111;padding:28px}h1{margin:0;text-align
   margin:2px 0!important;
   font-size:8px!important;
 }
+
+/* Combined QR interpretation — included in measured report sections and printed PDF. */
+#reportPreview .qr-interpretation{margin:7px 0 3px;border:1px solid #cbd7e2;padding:6px 8px;font-size:10px;line-height:1.4;white-space:pre-wrap;overflow-wrap:anywhere}
+#reportPreview .qr-interpretation-title{font-size:11px;font-weight:800;color:#145f91;margin-bottom:4px}
+#reportPreview .qr-interpretation-row{margin-bottom:5px}
