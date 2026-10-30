@@ -3838,7 +3838,7 @@ app.get('/api/report-qr/:token',qrReportThrottle,async(req,res)=>{
       FROM invoices i JOIN patients p ON p.id=i.patient_id WHERE i.id=$1`,[link.invoice_id]);
     if(!header.rowCount)return res.status(404).json({ok:false,error:'Report unavailable'});
     const rows=await pool.query(`SELECT tr.invoice_test_id,tp.parameter_name,tp.unit,
-      tp.ref_male,tp.ref_female,tp.ref_children,tr.result_value,tr.approved_at
+      tp.ref_male,tp.ref_female,tp.ref_children,COALESCE(tp.interpretation,'') AS interpretation,tr.result_value,tr.approved_at
       FROM test_results tr JOIN test_parameters tp ON tp.id=tr.parameter_id
       WHERE tr.invoice_test_id=ANY($1::bigint[]) AND tr.status='approved' AND tr.approved_at IS NOT NULL
       ORDER BY tr.invoice_test_id,tp.sort_order,tp.id`,[ids]);
