@@ -251,7 +251,7 @@ async function render(reports,host,secureQR){
   }
   if(!params.length)throw Error('Empty approved test');
   rayyanReportParameterCache.set(key,params);
-  return {key,id:r.id,name:r.name};
+  return {key,id:r.id,name:r.name,interpretations};
  });
  // Keep original selector identity: Main Lab uses #reportPreview during measurement.
  if(host.id!=='reportPreview')throw Error('Original report host must be #reportPreview');
