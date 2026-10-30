@@ -156,11 +156,13 @@ function reportSectionHtml(t){
 
  });
  html+=`</tbody></table></div>`;
- // Doctor Portal parity with approved Main Lab: urine examination is tabular,
- // not a numeric reference-indicator graph. Keep CBC and all other graphs intact.
- const isDoctorPortal=Boolean(document.getElementById('doctorCards'));
- const isUrineExamination=/\b(?:urine|urinalysis|urinary)\b/i.test(String(t.name||''));
- if(!(isDoctorPortal && isUrineExamination))html+=fullResultGraphHtml(t,params,saved);
+ // Approved Main Lab parity: urine examination has no reference-indicator graph.
+ // Match common test labels (including U R/E) and urine microscopy parameters.
+ const testLabel=String(t.name||'').trim();
+ const isUrineExamination=/(?:\burine\b|\burinalysis\b|\burinary\b|\bu\s*[\/.-]?\s*r\s*[\/.-]?\s*e\b|\bcomplete\s+urine\b)/i.test(testLabel)
+   || (params.some(p=>/\b(?:pus cells|epithelial cells|casts|crystals)\b/i.test(String(p?.[0]||'')))
+       && params.some(p=>/\b(?:colour|color|appearance|specific gravity|reaction|ph)\b/i.test(String(p?.[0]||''))));
+ if(!isUrineExamination)html+=fullResultGraphHtml(t,params,saved);
  html+=`<div class="report-note"><b>Note:</b> Results are reported according to the laboratory reference ranges shown above. Clinical correlation is advised.</div></div>`;
  return html;
 }
