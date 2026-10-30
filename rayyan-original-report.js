@@ -284,7 +284,7 @@ async function render(reports,host,secureQR){
   document.body.appendChild(tmp);
   const safeText=raw=>{
    const d=document.createElement('div');
-   d.innerHTML=String(raw).replace(/<br\\s*\\/?>/gi,'\\n').replace(/<\\/p>/gi,'\\n');
+   d.textContent=String(raw);
    return d.textContent||'';
   };
   const pageHtml=(title,body)=>'<div class="report-page"><div class="report-page-main">'+reportHeaderHtml()+
@@ -300,7 +300,7 @@ async function render(reports,host,secureQR){
   try{
    for(const entry of interpretationEntries){
     const title=entry.test+' — '+entry.parameter;
-    const words=safeText(entry.content).trim().split(/\\s+/).filter(Boolean);
+    const words=safeText(entry.content).trim().split(/\s+/).filter(Boolean);
     let part='';
     for(const word of words){
      const candidate=part?part+' '+word:word;
