@@ -67,6 +67,12 @@ function fullResultGraphHtml(t, params, saved){
  return `<div class="full-result-graph-v41${/cbc|complete blood count/i.test(String(t.key||"")+" "+String(t.name||""))?" v179-cbc-graph":""}"><div class="full-result-graph-title-v41">Result Graph / Reference Indicator</div><div class="full-result-graph-head-v41"><span>TEST</span><span>REFERENCE INDICATOR</span><span>REFERENCE RANGE</span><span>RESULT</span><span>STATUS</span></div>${rows.join("")}</div>`;
 }
 
+function safeInterpretationText(raw){
+ const root=document.createElement('div');
+ const markup=String(raw||'').replace(/<br\s*\/?>/gi,'\n').replace(/<\/(?:div|p|li|ul|ol|h[1-6])\s*>/gi,'\n').replace(/<li(?:\s[^>]*)?>/gi,'• ');
+ root.innerHTML=markup;
+ return (root.textContent||'').replace(/\u00a0/g,' ').replace(/\n[ \t]+/g,'\n').trim();
+}
 function reportSectionHtml(t){
  const saved=readResults();
  const cacheKey=String(t.key||t.id||t.name);
@@ -145,6 +151,9 @@ function reportSectionHtml(t){
    const flagClass=st==="High"?"high":st==="Low"?"low":"";
    const displayValue=arrow?`<span class="result-arrow ${flagClass}">${arrow}</span><span class="result-value-only abnormal-result">${escapeHtml(value)}</span>`:`<span class="result-arrow"></span><span class="result-value-only">${escapeHtml(value)}</span>`;
    html+=`<tr><td>${escapeHtml(p[0])}</td><td>${escapeHtml(p[1]||"—")}</td><td>${escapeHtml(p[2]||"—")}</td><td class="result-col integrated-result-cell ${st.toLowerCase()}-cell"><span class="result-cell-content">${displayValue}</span></td></tr>`;
+   const interpretation=safeInterpretationText(saved[t.key+"_"+i]?.interpretation);
+   if(interpretation)html+=`<tr class="qr-inline-interpretation"><td colspan="4" style="padding:3px 8px 6px;font-size:9px;line-height:1.2;white-space:pre-wrap;overflow-wrap:anywhere"><b>Interpretation:</b><br>${escapeHtml(interpretation)}</td></tr>`;
+
  });
  html+=`</tbody></table></div>`;
  html+=fullResultGraphHtml(t,params,saved);
@@ -247,7 +256,7 @@ async function render(reports,host,secureQR){
    if(!asText(x.result_value))continue;
    const idx=params.length;
    params.push([asText(x.parameter_name),asText(x.unit)||'—',referenceFor(p.gender,x)]);
-   currentResults[key+'_'+idx]={result:asText(x.result_value),status:'approved'};
+   currentResults[key+'_'+idx]={result:asText(x.result_value),status:'approved',interpretation:asText(x.interpretation)};
   }
   if(!params.length)throw Error('Empty approved test');
   rayyanReportParameterCache.set(key,params);
