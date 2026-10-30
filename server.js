@@ -1484,7 +1484,7 @@ app.get('/api/patients', requireAuth, async (req,res)=>{
     }
 
     const r=await pool.query(
-      `SELECT id,mr_number,patient_name,father_husband,age,gender,phone,cnic,ref_by,registration_location,registration_at,center_id
+      `SELECT id,mr_number,patient_name,title,father_husband,age,gender,phone,cnic,ref_by,registration_location,registration_at,center_id
        FROM patients
        WHERE ($1::boolean OR center_id=$2::uuid)
          AND ($3='' OR mr_number ILIKE $4 OR patient_name ILIKE $4 OR phone ILIKE $4 OR cnic ILIKE $4 OR ref_by ILIKE $4)
@@ -1510,7 +1510,7 @@ app.get('/api/patient-records', requireAuth, async (req,res)=>{
     const where=`($1::boolean OR p.center_id=$2::uuid) AND ($3='%%' OR p.patient_name ILIKE $3 OR p.mr_number ILIKE $3 OR p.phone ILIKE $3 OR p.cnic ILIKE $3 OR p.ref_by ILIKE $3 OR EXISTS (SELECT 1 FROM invoices i WHERE i.patient_id=p.id AND i.invoice_no ILIKE $3))`;
     const count=await pool.query(`SELECT COUNT(*)::int AS total FROM patients p WHERE ${where}`,args);
     const total=count.rows[0].total;
-    const rows=await pool.query(`SELECT p.id,p.mr_number,p.patient_name,p.father_husband,p.age,p.gender,p.phone,p.cnic,p.ref_by,p.registration_location,p.registration_at,p.center_id FROM patients p WHERE ${where} ORDER BY p.registration_at DESC NULLS LAST,p.id DESC LIMIT 25 OFFSET $4`,[...args,(page-1)*25]);
+    const rows=await pool.query(`SELECT p.id,p.mr_number,p.patient_name,p.title,p.father_husband,p.age,p.gender,p.phone,p.cnic,p.ref_by,p.registration_location,p.registration_at,p.center_id FROM patients p WHERE ${where} ORDER BY p.registration_at DESC NULLS LAST,p.id DESC LIMIT 25 OFFSET $4`,[...args,(page-1)*25]);
     res.json({ok:true,rows:rows.rows,total,page,pageSize:25});
   }catch(e){console.error('Patient records list:',e);res.status(500).json({error:'Unable to load patient records'});}
 });
@@ -1523,8 +1523,8 @@ app.put('/api/patients/:mr',requireAuth,requirePermission('patient.register'),as
     if(!oldMr||!mr||!name||mr.length>60||name.length>200)return res.status(400).json({error:'Valid patient name and MR number required'});
     const admin=req.user.role==='Main Lab Admin';
     if(!admin&&!req.user.centerId)return res.status(403).json({error:'No collection center assigned'});
-    const result=await pool.query(`UPDATE patients SET mr_number=$1,patient_name=$2,father_husband=$3,age=$4,gender=$5,phone=$6,cnic=$7,ref_by=$8 WHERE mr_number=$9 AND ($10::boolean OR center_id=$11::uuid) RETURNING id,mr_number,patient_name,father_husband,age,gender,phone,cnic,ref_by,registration_location,registration_at`,[
-      mr,name,String(p.father||'').trim()||null,String(p.age||'').trim()||null,String(p.gender||'').trim()||null,String(p.phone||'').trim()||null,String(p.cnic||'').trim()||null,String(p.doctor||'').trim()||null,oldMr,admin,req.user.centerId||null
+    const result=await pool.query(`UPDATE patients SET mr_number=$1,patient_name=$2,father_husband=$3,age=$4,gender=$5,phone=$6,cnic=$7,ref_by=$8,title=CASE WHEN $12::boolean THEN $13 ELSE title END WHERE mr_number=$9 AND ($10::boolean OR center_id=$11::uuid) RETURNING id,mr_number,patient_name,title,father_husband,age,gender,phone,cnic,ref_by,registration_location,registration_at`,[
+      mr,name,String(p.father||'').trim()||null,String(p.age||'').trim()||null,String(p.gender||'').trim()||null,String(p.phone||'').trim()||null,String(p.cnic||'').trim()||null,String(p.doctor||'').trim()||null,oldMr,admin,req.user.centerId||null,Object.prototype.hasOwnProperty.call(p,'title'),validatedPatientTitle(p.title)
     ]);
     if(!result.rowCount)return res.status(404).json({error:'Patient not found or access denied'});
     await writeAudit(pool,req,{action:'UPDATE',module:'Patients',entityType:'patient',entityId:result.rows[0].id,description:'Patient demographics updated'});
@@ -1580,8 +1580,8 @@ app.post('/api/patients', requireAuth, async (req,res)=>{
     const newDoctorId=await resolveNewPatientDoctorId(pool,p.ref_by);
     const r=await pool.query(
       `INSERT INTO patients
-       (mr_number,patient_name,father_husband,age,gender,phone,cnic,ref_by,registration_location,center_id,doctor_id)
-       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+       (mr_number,patient_name,father_husband,age,gender,phone,cnic,ref_by,registration_location,center_id,doctor_id,title)
+       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
        RETURNING *`,
       [
         p.mr_number,
@@ -1594,7 +1594,8 @@ app.post('/api/patients', requireAuth, async (req,res)=>{
         p.ref_by||null,
         registrationLocation,
         centerId,
-        newDoctorId
+        newDoctorId,
+        validatedPatientTitle(p.title)
       ]
     );
 
@@ -2417,6 +2418,16 @@ app.patch(
   }
 );
 
+// Patient honorifics: persist the selected title without inferring it from gender.
+function validatedPatientTitle(value) {
+  if (value === undefined || value === null || String(value).trim() === '') return null;
+  const title = String(value).trim();
+  if (!['Mr.', 'Mrs.', 'Miss.', 'Master', 'Baby', 'Dr.'].includes(title)) {
+    const error = new Error('Invalid patient title'); error.httpStatus = 400; throw error;
+  }
+  return title;
+}
+
 app.post('/api/invoices', requireAuth, async (req,res)=>{
   const b=req.body||{}; const client=await pool.connect();
   try{
@@ -2473,8 +2484,8 @@ app.post('/api/invoices', requireAuth, async (req,res)=>{
       const newDoctorId=await resolveNewPatientDoctorId(client,b.doctor);
       patient=await client.query(
         `INSERT INTO patients
-         (mr_number,patient_name,father_husband,age,gender,phone,cnic,ref_by,registration_location,center_id,doctor_id)
-         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+         (mr_number,patient_name,father_husband,age,gender,phone,cnic,ref_by,registration_location,center_id,doctor_id,title)
+         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
          RETURNING id,mr_number,center_id`,
         [
           b.mr,
@@ -2487,7 +2498,8 @@ app.post('/api/invoices', requireAuth, async (req,res)=>{
           b.doctor||null,
           registrationLocation,
           centerId,
-          newDoctorId
+          newDoctorId,
+          validatedPatientTitle(b.title)
         ]
       );
     } else {
@@ -2501,6 +2513,7 @@ app.post('/api/invoices', requireAuth, async (req,res)=>{
              cnic=$7,
              ref_by=$8,
              registration_location=$9,
+             title=CASE WHEN $10::boolean THEN $11 ELSE title END,
              updated_at=NOW()
          WHERE id=$1`,
         [
@@ -2512,7 +2525,9 @@ app.post('/api/invoices', requireAuth, async (req,res)=>{
           b.phone||null,
           b.cnic||null,
           b.doctor||null,
-          registrationLocation
+          registrationLocation,
+          Object.prototype.hasOwnProperty.call(b,'title'),
+          validatedPatientTitle(b.title)
         ]
       );
     }
@@ -2659,6 +2674,7 @@ app.get('/api/invoices', requireAuth, async (req,res)=>{
               i.created_at,
               p.mr_number,
               p.patient_name,
+              p.title,
               p.phone,
               p.ref_by
        FROM invoices i
@@ -2701,7 +2717,7 @@ app.get('/api/results-center/snapshot', requireAuth, async (req,res)=>{
       WITH selected AS (
         SELECT i.id, i.invoice_no, i.created_at, i.gross_amount,i.discount_percent,i.discount_amount,
                i.net_amount,i.paid_amount,i.due_amount,
-               p.mr_number,p.patient_name,p.father_husband,p.age,p.gender,
+               p.mr_number,p.patient_name,p.title,p.father_husband,p.age,p.gender,
                p.phone,p.cnic,p.ref_by,p.registration_location,p.registration_at
         FROM invoices i JOIN patients p ON p.id=i.patient_id
         WHERE ($1::boolean OR p.center_id=$2::uuid)
@@ -2742,7 +2758,7 @@ app.get('/api/results-center/uninvoiced', requireAuth, async (req,res)=>{
     const limit=Math.min(200,Math.max(1,Number.parseInt(req.query.limit,10)||100));
     const offset=Math.max(0,Number.parseInt(req.query.offset,10)||0);
     const r=await pool.query(`
-      SELECT p.mr_number,p.patient_name,p.father_husband,p.age,p.gender,
+      SELECT p.mr_number,p.patient_name,p.title,p.father_husband,p.age,p.gender,
              p.phone,p.cnic,p.ref_by,p.registration_location,p.registration_at
       FROM patients p
       WHERE ($1::boolean OR p.center_id=$2::uuid)
@@ -3873,7 +3889,7 @@ app.get('/api/report-qr/:token',qrReportThrottle,async(req,res)=>{
     // Re-check live approval on every view; never leak saved/pending values.
     if(eligible.rowCount!==ids.length)return res.status(404).json({ok:false,error:'Report unavailable'});
     const header=await pool.query(`SELECT i.invoice_no,i.created_at AS registration_date,
-      p.patient_name,p.father_husband,p.age,p.gender,p.mr_number,p.phone,p.cnic,p.ref_by,p.registration_location
+      p.patient_name,p.title,p.father_husband,p.age,p.gender,p.mr_number,p.phone,p.cnic,p.ref_by,p.registration_location
       FROM invoices i JOIN patients p ON p.id=i.patient_id WHERE i.id=$1`,[link.invoice_id]);
     if(!header.rowCount)return res.status(404).json({ok:false,error:'Report unavailable'});
     const rows=await pool.query(`SELECT tr.invoice_test_id,tp.parameter_name,tp.unit,
