@@ -156,7 +156,11 @@ function reportSectionHtml(t){
 
  });
  html+=`</tbody></table></div>`;
- html+=fullResultGraphHtml(t,params,saved);
+ // Doctor Portal parity with approved Main Lab: urine examination is tabular,
+ // not a numeric reference-indicator graph. Keep CBC and all other graphs intact.
+ const isDoctorPortal=Boolean(document.getElementById('doctorCards'));
+ const isUrineExamination=/\b(?:urine|urinalysis|urinary)\b/i.test(String(t.name||''));
+ if(!(isDoctorPortal && isUrineExamination))html+=fullResultGraphHtml(t,params,saved);
  html+=`<div class="report-note"><b>Note:</b> Results are reported according to the laboratory reference ranges shown above. Clinical correlation is advised.</div></div>`;
  return html;
 }
