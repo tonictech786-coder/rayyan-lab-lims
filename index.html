@@ -1270,7 +1270,7 @@ async function apiRequest(path, options={}){
 }
 async function apiRequestold(path, options={}){ const res=await fetch(API_BASE+path,{headers:{'Content-Type':'application/json',...(options.headers||{})},...options}); if(!res.ok){let d={};try{d=await res.json()}catch{}; throw new Error(d.error||d.message||('API error '+res.status));} return res.json(); }
 async function checkApi(){ try{const d=await apiRequest('/api/health'); apiOnline=!!d.database; }catch(e){apiOnline=false;} const el=document.getElementById('apiStatus'); if(el){el.className='api-status '+(apiOnline?'online':'offline'); el.innerHTML='<span class="api-status-dot"></span>'+(apiOnline?'Online Database':'Local / Database Offline');} return apiOnline; }
-async function syncPatientsFromApi(q=''){ if(!apiOnline)return null; const rows=await apiRequest('/api/patients?'+new URLSearchParams({q})); return rows.map(x=>({mr:x.mr_number,name:x.patient_name,father:x.father_husband||'',age:x.age||'',gender:x.gender||'',phone:x.phone||'',cnic:x.cnic||'',doctor:x.ref_by||'',regLocation:x.registration_location||'Head Office',regDate:x.registration_at})); }
+async function syncPatientsFromApi(q=''){ if(!apiOnline)return null; const rows=await apiRequest('/api/patients?'+new URLSearchParams({q})); return rows.map(x=>({mr:x.mr_number,name:x.patient_name,title:x.title||x.patient_title||'',father:x.father_husband||'',age:x.age||'',gender:x.gender||'',phone:x.phone||'',cnic:x.cnic||'',doctor:x.ref_by||'',regLocation:x.registration_location||'Head Office',regDate:x.registration_at})); }
 
 let tests=[
 ["CBC (Complete Blood Count)",600,"Hematology","EDTA Blood"],["LFT (Liver Function Test)",1600,"Chemistry","Serum"],["RFT (Renal Function Test)",1200,"Chemistry","Serum"],["Lipid Profile",1200,"Chemistry","Serum"],
@@ -1470,7 +1470,7 @@ async function loadSavedInvoice(ref){
      const byMr=rows.filter(x=>String(x.mr_number||'').toLowerCase()===query.toLowerCase());
      const db=exact[0]||byMr[0];
      if(!db){showExistingStatus('Invoice not found in database or not accessible to this account.','error');return}
-     const patient={mr:db.mr_number,name:db.patient_name||'',father:db.father_husband||'',age:db.age||'',gender:db.gender||'',phone:db.phone||'',cnic:db.cnic||'',doctor:db.ref_by||'',regLocation:db.registration_location||'Head Office',regDate:db.registration_at||db.created_at||todayDate()};
+     const patient={mr:db.mr_number,name:db.patient_name||'',title:db.title||db.patient_title||'',father:db.father_husband||'',age:db.age||'',gender:db.gender||'',phone:db.phone||'',cnic:db.cnic||'',doctor:db.ref_by||'',regLocation:db.registration_location||'Head Office',regDate:db.registration_at||db.created_at||todayDate()};
      const invoice={invoiceNo:db.invoice_no,mr:db.mr_number,patient:db.patient_name||'',doctor:db.ref_by||'',items:(db.items||[]).map(it=>({id:it.id,name:it.name,rate:Number(it.rate)||0,type:it.category||'Routine',discountPercent:it.discount_percent??0})),gross:Number(db.gross_amount)||0,discount:Number(db.discount_amount)||0,net:Number(db.net_amount)||0,paid:Number(db.paid_amount)||0,discountPercent:Number(db.discount_percent)||0,routineDiscountPercent:0,specialDiscountPercent:0};
      // Preserve the established editor's workflow, but seed it with DB data only after a successful read.
      const pi=patients.findIndex(x=>String(x.mr).toLowerCase()===String(patient.mr).toLowerCase());
@@ -1497,7 +1497,7 @@ function populateSavedInvoice(inv,p){
  editingExistingInvoice=true; editingInvoiceOriginal=JSON.parse(JSON.stringify(inv));
  document.getElementById("mr").value=p.mr;
  document.getElementById("patientName").value=p.name||"";
- if(document.getElementById("patientTitle"))document.getElementById("patientTitle").value=p.title||"";
+ if(document.getElementById("patientTitle"))document.getElementById("patientTitle").value=p.title||inv.patientTitle||"";
  document.getElementById("father").value=p.father||"";
  document.getElementById("age").value=p.age||"";
  document.getElementById("gender").value=p.gender||"Male";
@@ -1983,11 +1983,20 @@ function resultFlag(value,ref){
  if(nums.length>=2){if(n<Number(nums[0]))return "L";if(n>Number(nums[1]))return "H";}
  return "";
 }
+/* QA: choose Test Master reference ranges using the active patient's recorded gender. */
+function rayyanPatientReferenceRange(parameter){
+ const gender=String(activeRecord?.patientData?.gender||'').trim().toLowerCase();
+ const male=parameter.ref_male||'',female=parameter.ref_female||'',child=parameter.ref_children||'';
+ if(gender==='female'||gender==='f')return female||male||child;
+ if(gender==='male'||gender==='m')return male||female||child;
+ if(gender==='child'||gender==='children')return child||male||female;
+ return male||female||child;
+}
 async function getDatabaseParameters(testId){
  try{
   if(!testId || !apiOnline) return [];
   const data=await apiRequest(`/api/tests/${testId}/parameters`);
-  return (data||[]).map(p=>[p.parameter_name||"",p.unit||"",p.ref_male||p.ref_female||p.ref_children||""]);
+  return (data||[]).map(p=>[p.parameter_name||"",p.unit||"",rayyanPatientReferenceRange(p)]);
  }catch(error){console.error("Parameter API error:",error);return [];}
 }
 async function openResultByKey(encoded){
@@ -4637,7 +4646,7 @@ document.addEventListener('DOMContentLoaded',()=>{refreshDoctorSuggestions();ren
  let originalMR='', v68Rows=[],v68Page=1,v68Total=0;
 
  function normalizeApiPatient(x){
-   return {mr:x.mr_number||x.mr||'',name:x.patient_name||x.name||'',father:x.father_husband||x.father||'',age:x.age||'',gender:x.gender||'',phone:x.phone||'',cnic:x.cnic||'',doctor:x.ref_by||x.doctor||'',regLocation:x.registration_location||x.regLocation||'Head Office',regDate:x.registration_at||x.regDate||''};
+   return {mr:x.mr_number||x.mr||'',name:x.patient_name||x.name||'',title:x.title||x.patient_title||'',father:x.father_husband||x.father||'',age:x.age||'',gender:x.gender||'',phone:x.phone||'',cnic:x.cnic||'',doctor:x.ref_by||x.doctor||'',regLocation:x.registration_location||x.regLocation||'Head Office',regDate:x.registration_at||x.regDate||''};
  }
  function localPatients(){try{return JSON.parse(localStorage.getItem('ryl_patients')||'[]')}catch(e){return []}}
  function localInvoices(){try{return JSON.parse(localStorage.getItem('ryl_invoices')||'[]')}catch(e){return []}}
@@ -10006,7 +10015,7 @@ body.rayyan-auth-ready #rayyanSessionBar{display:flex}
     try{
       if(!testId || !apiOnline) return [];
       const data=await apiRequest(`/api/tests/${testId}/parameters`);
-      return (data||[]).map(p=>[p.parameter_name||'',p.unit||'',p.ref_male||p.ref_female||p.ref_children||'',p.id||p.parameter_id||'',p.critical_low??'',p.critical_high??'']);
+      return (data||[]).map(p=>[p.parameter_name||'',p.unit||'',rayyanPatientReferenceRange(p),p.id||p.parameter_id||'',p.critical_low??'',p.critical_high??'']);
     }catch(error){console.error('Parameter API error:',error);return []}
   };
 
@@ -10066,7 +10075,7 @@ body.rayyan-auth-ready #rayyanSessionBar{display:flex}
     const map=new Map();
     (rows||[]).forEach(p=>{
       const key=v135Norm(p.parameter_name);
-      if(key)map.set(key,{id:p.id||p.parameter_id,name:p.parameter_name||'',unit:p.unit||'',ref:p.ref_male||p.ref_female||p.ref_children||''});
+      if(key)map.set(key,{id:p.id||p.parameter_id,name:p.parameter_name||'',unit:p.unit||'',ref:rayyanPatientReferenceRange(p)});
     });
     return map;
   }
@@ -12630,7 +12639,7 @@ function printProReport(key){const d=proReportData[key];if(!d)return alert('Plea
         const mr=String(r.mr_number||'');
         if(!mr)continue;
         patients.set(mr.toLowerCase(),{
-          mr,name:r.patient_name||'',father:r.father_husband||'',age:r.age||'',
+          mr,name:r.patient_name||'',title:r.title||r.patient_title||'',father:r.father_husband||'',age:r.age||'',
           gender:r.gender||'',phone:r.phone||'',cnic:r.cnic||'',doctor:r.ref_by||'',
           regLocation:r.registration_location||'',regDate:r.registration_at||'',
           createdAt:r.registration_at||r.created_at||''
@@ -12652,7 +12661,7 @@ function printProReport(key){const d=proReportData[key];if(!d)return alert('Plea
         if(!response?.ok||!Array.isArray(response.rows))throw new Error('Invalid uninvoiced patient snapshot');
         for(const r of response.rows){
           const mr=String(r.mr_number||'');if(!mr)continue;
-          patients.set(mr.toLowerCase(),{mr,name:r.patient_name||'',father:r.father_husband||'',
+          patients.set(mr.toLowerCase(),{mr,name:r.patient_name||'',title:r.title||r.patient_title||'',father:r.father_husband||'',
             age:r.age||'',gender:r.gender||'',phone:r.phone||'',cnic:r.cnic||'',
             doctor:r.ref_by||'',regLocation:r.registration_location||'',
             regDate:r.registration_at||'',createdAt:r.registration_at||''});
