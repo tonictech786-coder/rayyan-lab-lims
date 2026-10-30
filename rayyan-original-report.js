@@ -283,9 +283,12 @@ async function render(reports,host,secureQR){
   tmp.className=host.className;
   document.body.appendChild(tmp);
   const safeText=raw=>{
+   // Interpret saved rich text as markup, but render only inert plain text.
+   // No HTML is inserted into the approved patient report.
    const d=document.createElement('div');
-   d.textContent=String(raw);
-   return d.textContent||'';
+   const markup=String(raw||'').replace(/<br\s*\/?>/gi,'\n').replace(/<\/(?:p|div|li|ul|ol|h[1-6])\s*>/gi,'\n').replace(/<li(?:\s[^>]*)?>/gi,'• ');
+   d.innerHTML=markup;
+   return (d.textContent||'').replace(/\u00a0/g,' ').replace(/\n[ \t]+/g,'\n').trim();
   };
   const pageHtml=(title,body)=>'<div class="report-page"><div class="report-page-main">'+reportHeaderHtml()+
    '<div class="report-section"><h3>Interpretation</h3><div style="padding:12px 18px;font-size:12px;line-height:1.55;overflow-wrap:anywhere">'+
