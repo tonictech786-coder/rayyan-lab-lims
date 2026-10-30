@@ -3562,6 +3562,45 @@ app.get('/api/doctor-portal/invoice-progress',doctorAuth,async(req,res)=>{
   }catch(e){console.error('Doctor invoice progress:',e);
     return res.status(500).json({ok:false,error:'Unable to load invoice progress'});}
 });
+// Doctor Portal combined invoice report: doctor-scoped, approved-only results.
+app.get('/api/doctor-portal/invoices/:id/combined',doctorAuth,async(req,res)=>{
+ const id=positiveInteger(req.params.id);
+ if(!id)return res.status(400).json({ok:false,error:'Invalid invoice'});
+ try{
+  const rows=await pool.query(`SELECT it.id AS invoice_test_id,t.name AS test_name,
+    CASE WHEN ${doctorApprovedSql} THEN 'Approved'
+         WHEN EXISTS(SELECT 1 FROM test_results tr WHERE tr.invoice_test_id=it.id AND tr.status='saved') THEN 'Saved'
+         ELSE 'Pending' END AS status
+    FROM invoices i JOIN patients p ON p.id=i.patient_id
+    JOIN doctors d ON d.id=p.doctor_id AND d.active=true
+    JOIN invoice_tests it ON it.invoice_id=i.id JOIN tests t ON t.id=it.test_id
+    WHERE i.id=$1 AND p.doctor_id=$2 ORDER BY it.id ASC`,[id,req.doctor.id]);
+  if(!rows.rowCount)return res.status(404).json({ok:false,error:'Invoice unavailable'});
+  const approved=rows.rows.filter(x=>x.status==='Approved');
+  const reports=[];
+  for(const x of approved){
+   const report=await doctorReport(x.invoice_test_id,req.doctor.id);
+   if(!report)return res.status(409).json({ok:false,error:'Report approval changed; refresh'});
+   reports.push({...report,name:report.test_name});
+  }
+  let qrPath=null;
+  if(reports.length){
+   const eligible=await qrEligibleTests(pool,id,approved.map(x=>x.invoice_test_id));
+   if(eligible.rowCount!==approved.length)return res.status(409).json({ok:false,error:'Report approval changed; refresh'});
+   const {randomBytes,createHash}=await import('node:crypto');
+   const secret=randomBytes(32).toString('hex');
+   const hash=createHash('sha256').update(secret).digest('hex');
+   await pool.query(`INSERT INTO report_qr_links
+     (invoice_id,token_hash,selected_invoice_test_ids,created_by,expires_at)
+     VALUES($1,$2,$3::jsonb,NULL,NULL)`,
+     [id,hash,JSON.stringify(approved.map(x=>x.invoice_test_id))]);
+   qrPath='/r/#'+secret;
+  }
+  res.set({'Cache-Control':'no-store','Referrer-Policy':'no-referrer'});
+  await doctorLog(req,{doctorId:req.doctor.id,action:'VIEW_COMBINED_INVOICE',success:true});
+  res.json({ok:true,reports,pending:rows.rows.filter(x=>x.status!=='Approved').map(x=>({testName:x.test_name,status:x.status})),qrPath});
+ }catch(e){console.error('Doctor combined invoice:',e);res.status(500).json({ok:false,error:'Unable to load combined report'});}
+});
 app.get('/api/doctor-portal/reports',doctorAuth,async(req,res)=>{
   try{
     const r=await pool.query(`SELECT it.id AS invoice_test_id,i.invoice_no,p.mr_number,p.patient_name,t.name AS test_name,i.created_at AS registration_date, (SELECT MAX(tr.approved_at) FROM test_results tr WHERE tr.invoice_test_id=it.id) AS approved_at FROM invoice_tests it JOIN invoices i ON i.id=it.invoice_id JOIN patients p ON p.id=i.patient_id JOIN tests t ON t.id=it.test_id WHERE p.doctor_id=$1 AND ${doctorApprovedSql} ORDER BY it.id DESC LIMIT 250`,[req.doctor.id]);
