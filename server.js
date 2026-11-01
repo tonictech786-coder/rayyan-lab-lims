@@ -3657,6 +3657,51 @@ app.get('/api/doctor-portal/reports/:id',doctorAuth,async(req,res)=>{
   try{const report=await doctorReport(id,req.doctor.id);await doctorLog(req,{doctorId:req.doctor.id,invoiceTestId:id,action:'VIEW_REPORT',success:!!report});if(!report)return res.status(404).json({ok:false,error:'Approved report not found'});res.json({ok:true,report});}
   catch(e){console.error('Doctor report:',e);res.status(500).json({ok:false,error:'Unable to load report'});}
 });
+// DOCTOR MASTER SYNC QA: central PostgreSQL is the only authoritative source.
+// Preserve doctor IDs and portal accounts. Never silently merge, delete or reassign.
+function doctorMasterNormalize(name){return String(name||'').toUpperCase().replace(/[^A-Z0-9]/g,'');}
+async function doctorMasterNameExists(db,name,exceptId=null){
+  const n=doctorMasterNormalize(name);
+  const q=await db.query(`SELECT id FROM doctors WHERE UPPER(REGEXP_REPLACE(name,'[^A-Za-z0-9]','','g'))=$1 AND ($2::bigint IS NULL OR id<>$2) LIMIT 1`,[n,exceptId]);
+  return q.rowCount>0;
+}
+function doctorMasterPayload(body){
+  const b=body||{};
+  return {name:String(b.name||'').trim(),clinic:String(b.clinic||'').trim(),phone:String(b.phone||'').trim(),address:String(b.address||'').trim(),speciality:String(b.speciality||'').trim(),active:b.active!==false};
+}
+function doctorMasterValid(d){return !!d.name&&d.name.length<=160&&d.clinic.length<=180&&d.phone.length<=30&&d.address.length<=300&&d.speciality.length<=160;}
+app.get('/api/admin/doctor-master',requireAuth,allowRoles('Main Lab Admin'),async(req,res)=>{
+  try{const q=await pool.query(`SELECT id,name,doctor_code,clinic_name AS clinic,phone,clinic_address AS address,speciality,active FROM doctors ORDER BY name,id LIMIT 1000`);
+    res.set('Cache-Control','no-store');return res.json({ok:true,doctors:q.rows});
+  }catch(e){console.error('Doctor master list:',e);return res.status(500).json({ok:false,error:'Unable to load doctor master'});}
+});
+app.post('/api/admin/doctor-master',requireAuth,allowRoles('Main Lab Admin'),async(req,res)=>{
+  const d=doctorMasterPayload(req.body);if(!doctorMasterValid(d))return res.status(400).json({ok:false,error:'Invalid doctor fields'});
+  const client=await pool.connect();try{
+    await client.query('BEGIN');
+    // Serialize creation to prevent two concurrent duplicate registrations.
+    await client.query(`SELECT pg_advisory_xact_lock(20261101,1)`);
+    if(await doctorMasterNameExists(client,d.name)){await client.query('ROLLBACK');return res.status(409).json({ok:false,error:'Doctor name already exists (including punctuation variants)'});}
+    const code='DRM-'+(await client.query(`SELECT nextval(pg_get_serial_sequence('doctors','id')) AS id`)).rows[0].id;
+    const r=await client.query(`INSERT INTO doctors(name,doctor_code,phone,clinic_name,clinic_address,speciality,active) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id,name,doctor_code,clinic_name AS clinic,phone,clinic_address AS address,speciality,active`,[d.name,code,d.phone||null,d.clinic||null,d.address||null,d.speciality||null,d.active]);
+    await client.query('COMMIT');await writeAudit(pool,req,{action:'CREATE',module:'Doctor Management',entityType:'doctor',entityId:r.rows[0].id,newData:r.rows[0]});return res.status(201).json({ok:true,doctor:r.rows[0]});
+  }catch(e){try{await client.query('ROLLBACK')}catch{}console.error('Doctor master create:',e);return res.status(e.code==='23505'?409:500).json({ok:false,error:e.code==='23505'?'Doctor code already exists':'Unable to save doctor'});}finally{client.release()}
+});
+app.patch('/api/admin/doctor-master/:id',requireAuth,allowRoles('Main Lab Admin'),async(req,res)=>{
+  const id=positiveInteger(req.params.id),d=doctorMasterPayload(req.body);
+  if(!id||!doctorMasterValid(d))return res.status(400).json({ok:false,error:'Invalid doctor fields'});
+  const client=await pool.connect();try{
+    await client.query('BEGIN');await client.query(`SELECT pg_advisory_xact_lock(20261101,1)`);
+    const old=await client.query('SELECT id,name,active FROM doctors WHERE id=$1 FOR UPDATE',[id]);
+    if(!old.rowCount){await client.query('ROLLBACK');return res.status(404).json({ok:false,error:'Doctor not found'});}
+    if(await doctorMasterNameExists(client,d.name,id)){await client.query('ROLLBACK');return res.status(409).json({ok:false,error:'Doctor name already exists (including punctuation variants)'});}
+    // Do not silently deactivate a doctor with an active portal account.
+    if(!d.active){const account=await client.query('SELECT id FROM doctor_portal_accounts WHERE doctor_id=$1 AND active=true LIMIT 1',[id]);
+      if(account.rowCount){await client.query('ROLLBACK');return res.status(409).json({ok:false,error:'Doctor has an active Portal account; disable that account separately before disabling the doctor'});}}
+    const r=await client.query(`UPDATE doctors SET name=$2,phone=$3,clinic_name=$4,clinic_address=$5,speciality=$6,active=$7 WHERE id=$1 RETURNING id,name,doctor_code,clinic_name AS clinic,phone,clinic_address AS address,speciality,active`,[id,d.name,d.phone||null,d.clinic||null,d.address||null,d.speciality||null,d.active]);
+    await client.query('COMMIT');await writeAudit(pool,req,{action:'UPDATE',module:'Doctor Management',entityType:'doctor',entityId:id,oldData:old.rows[0],newData:r.rows[0]});return res.json({ok:true,doctor:r.rows[0]});
+  }catch(e){try{await client.query('ROLLBACK')}catch{}console.error('Doctor master update:',e);return res.status(500).json({ok:false,error:'Unable to update doctor'});}finally{client.release()}
+});
 // DOCTOR MANAGEMENT | TEST ONLY | Main Lab Admin access.
 app.get('/api/admin/doctors',requireAuth,allowRoles('Main Lab Admin'),async(req,res)=>{
   try{
