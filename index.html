@@ -1755,9 +1755,19 @@ function readResults(){return JSON.parse(localStorage.getItem("ryl_result_record
 function buildConnectedQueue(){
  const live=(apiOnline && window.rayyanLiveSnapshot)||null;
  const patients=live?live.patients:readPatients(), invoices=live?live.invoices:readInvoices(), saved=readResults(), q=[];
+ const invoicesByMR=new Map(), invoiceByCompositeKey=new Map(), savedKeysByTest=new Map();
+ for(const inv of invoices){
+   if(!invoicesByMR.has(inv.mr))invoicesByMR.set(inv.mr,[]);
+   invoicesByMR.get(inv.mr).push(inv);
+   invoiceByCompositeKey.set(String(inv.mr)+'|'+String(inv.invoiceNo||''),inv);
+ }
+ for(const key of Object.keys(saved)){
+   const match=key.match(/^(.+?_\d+)(?:_|$)/);
+   if(match){if(!savedKeysByTest.has(match[1]))savedKeysByTest.set(match[1],[]);savedKeysByTest.get(match[1]).push(key)}
+ }
  // Every registered patient is visible. Tests come from saved invoices.
  patients.forEach(p=>{
-   const invs=invoices.filter(x=>x.mr===p.mr);
+   const invs=invoicesByMR.get(p.mr)||[];
    if(!invs.length){
      q.push({id:"",invoiceNo:"—",mr:p.mr,name:p.name,ageSex:(p.age||"—")+" / "+(p.gender||"—"),doctor:p.doctor||"—",tests:[],status:"pending",updated:"—",noInvoice:true,patientData:p});
    } else invs.forEach(inv=>{
@@ -1767,7 +1777,7 @@ function buildConnectedQueue(){
        return {id:it.id||it.test_id||"",name:testName,unit:r.unit||it.unit||"",ref:r.ref||it.ref||"See test reference",result:r.result||"",type:testName.toLowerCase().includes("lipid")?"lipid":"text",key};
      });
      const states=tests.map(t=>{
-       const keys=Object.keys(saved).filter(k=>k===t.key||k.startsWith(t.key+"_"));
+       const keys=savedKeysByTest.get(t.key)||[];
        const rs=keys.map(k=>saved[k]?.status).filter(Boolean);
        if(rs.length && rs.every(x=>x==="approved")) return "approved";
        if(rs.some(x=>x==="saved"||x==="approved")) return "saved";
@@ -1783,7 +1793,7 @@ function buildConnectedQueue(){
     filters, center isolation, statuses and pagination while ensuring a newly
     registered invoice appears at the top of page 1. */
  const queueTime=r=>{
-   const inv=invoices.find(x=>x.mr===r.mr && String(x.invoiceNo||'')===String(r.invoiceNo||''));
+   const inv=invoiceByCompositeKey.get(String(r.mr)+'|'+String(r.invoiceNo||''));
    const raw=inv?.createdAt||r.patientData?.createdAt||r.patientData?.regDate||'';
    const ms=Date.parse(raw);
    return Number.isFinite(ms)?ms:0;
@@ -3997,7 +4007,10 @@ async function openResultByKey(encoded){
    return;
  }
  const key=decodeURIComponent(encoded),parts=key.split('|'),inv=parts[0],mr=parts.slice(1).join('|');
- buildConnectedQueue();activeRecord=connectedQueue.find(r=>(r.invoiceNo||'')===inv&&r.mr===mr);if(!activeRecord)return;
+ // Reuse the current Results Center queue; rebuild only when the record is missing.
+ activeRecord=connectedQueue.find(r=>(r.invoiceNo||'')===inv&&r.mr===mr);
+ if(!activeRecord){buildConnectedQueue();activeRecord=connectedQueue.find(r=>(r.invoiceNo||'')===inv&&r.mr===mr)}
+ if(!activeRecord)return;
  document.getElementById('resultEntryCard').style.display='none';document.getElementById('reportPreviewCard').style.display='none';
  v55TestIndex=0;v55ParamsCache={};document.getElementById('v55ResultWorkspace').classList.add('open');document.body.style.overflow='hidden';
  const p=activeRecord;document.getElementById('v55TopInfo').textContent=`${p.name} • MR: ${p.mr} • Invoice: ${p.invoiceNo}`;
