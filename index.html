@@ -1270,7 +1270,7 @@ async function apiRequest(path, options={}){
 }
 async function apiRequestold(path, options={}){ const res=await fetch(API_BASE+path,{headers:{'Content-Type':'application/json',...(options.headers||{})},...options}); if(!res.ok){let d={};try{d=await res.json()}catch{}; throw new Error(d.error||d.message||('API error '+res.status));} return res.json(); }
 async function checkApi(){ try{const d=await apiRequest('/api/health'); apiOnline=!!d.database; }catch(e){apiOnline=false;} const el=document.getElementById('apiStatus'); if(el){el.className='api-status '+(apiOnline?'online':'offline'); el.innerHTML='<span class="api-status-dot"></span>'+(apiOnline?'Online Database':'Local / Database Offline');} return apiOnline; }
-async function syncPatientsFromApi(q=''){ if(!apiOnline)return null; const rows=await apiRequest('/api/patients?'+new URLSearchParams({q})); return rows.map(x=>({mr:x.mr_number,name:x.patient_name,father:x.father_husband||'',age:x.age||'',gender:x.gender||'',phone:x.phone||'',cnic:x.cnic||'',doctor:x.ref_by||'',regLocation:x.registration_location||'Head Office',regDate:x.registration_at})); }
+async function syncPatientsFromApi(q=''){ if(!apiOnline)return null; const rows=await apiRequest('/api/patients?'+new URLSearchParams({q})); return rows.map(x=>({mr:x.mr_number,name:x.patient_name,title:x.title||x.patient_title||'',father:x.father_husband||'',age:x.age||'',gender:x.gender||'',phone:x.phone||'',cnic:x.cnic||'',doctor:x.ref_by||'',regLocation:x.registration_location||'Head Office',regDate:x.registration_at})); }
 
 let tests=[
 ["CBC (Complete Blood Count)",600,"Hematology","EDTA Blood"],["LFT (Liver Function Test)",1600,"Chemistry","Serum"],["RFT (Renal Function Test)",1200,"Chemistry","Serum"],["Lipid Profile",1200,"Chemistry","Serum"],
@@ -1470,7 +1470,7 @@ async function loadSavedInvoice(ref){
      const byMr=rows.filter(x=>String(x.mr_number||'').toLowerCase()===query.toLowerCase());
      const db=exact[0]||byMr[0];
      if(!db){showExistingStatus('Invoice not found in database or not accessible to this account.','error');return}
-     const patient={mr:db.mr_number,name:db.patient_name||'',father:db.father_husband||'',age:db.age||'',gender:db.gender||'',phone:db.phone||'',cnic:db.cnic||'',doctor:db.ref_by||'',regLocation:db.registration_location||'Head Office',regDate:db.registration_at||db.created_at||todayDate()};
+     const patient={mr:db.mr_number,name:db.patient_name||'',title:db.title||db.patient_title||'',father:db.father_husband||'',age:db.age||'',gender:db.gender||'',phone:db.phone||'',cnic:db.cnic||'',doctor:db.ref_by||'',regLocation:db.registration_location||'Head Office',regDate:db.registration_at||db.created_at||todayDate()};
      const invoice={invoiceNo:db.invoice_no,mr:db.mr_number,patient:db.patient_name||'',doctor:db.ref_by||'',items:(db.items||[]).map(it=>({id:it.id,name:it.name,rate:Number(it.rate)||0,type:it.category||'Routine',discountPercent:it.discount_percent??0})),gross:Number(db.gross_amount)||0,discount:Number(db.discount_amount)||0,net:Number(db.net_amount)||0,paid:Number(db.paid_amount)||0,discountPercent:Number(db.discount_percent)||0,routineDiscountPercent:0,specialDiscountPercent:0};
      // Preserve the established editor's workflow, but seed it with DB data only after a successful read.
      const pi=patients.findIndex(x=>String(x.mr).toLowerCase()===String(patient.mr).toLowerCase());
@@ -1497,7 +1497,7 @@ function populateSavedInvoice(inv,p){
  editingExistingInvoice=true; editingInvoiceOriginal=JSON.parse(JSON.stringify(inv));
  document.getElementById("mr").value=p.mr;
  document.getElementById("patientName").value=p.name||"";
- if(document.getElementById("patientTitle"))document.getElementById("patientTitle").value=p.title||"";
+ if(document.getElementById("patientTitle"))document.getElementById("patientTitle").value=p.title||inv.patientTitle||"";
  document.getElementById("father").value=p.father||"";
  document.getElementById("age").value=p.age||"";
  document.getElementById("gender").value=p.gender||"Male";
@@ -1983,11 +1983,20 @@ function resultFlag(value,ref){
  if(nums.length>=2){if(n<Number(nums[0]))return "L";if(n>Number(nums[1]))return "H";}
  return "";
 }
+/* QA: choose Test Master reference ranges using the active patient's recorded gender. */
+function rayyanPatientReferenceRange(parameter){
+ const gender=String(activeRecord?.patientData?.gender||'').trim().toLowerCase();
+ const male=parameter.ref_male||'',female=parameter.ref_female||'',child=parameter.ref_children||'';
+ if(gender==='female'||gender==='f')return female||male||child;
+ if(gender==='male'||gender==='m')return male||female||child;
+ if(gender==='child'||gender==='children')return child||male||female;
+ return male||female||child;
+}
 async function getDatabaseParameters(testId){
  try{
   if(!testId || !apiOnline) return [];
   const data=await apiRequest(`/api/tests/${testId}/parameters`);
-  return (data||[]).map(p=>[p.parameter_name||"",p.unit||"",p.ref_male||p.ref_female||p.ref_children||""]);
+  return (data||[]).map(p=>[p.parameter_name||"",p.unit||"",rayyanPatientReferenceRange(p)]);
  }catch(error){console.error("Parameter API error:",error);return [];}
 }
 async function openResultByKey(encoded){
@@ -2004,10 +2013,24 @@ async function openResultByKey(encoded){
   document.getElementById("resultEntryCard").scrollIntoView({behavior:"smooth"});return;
  }
  body.innerHTML="";
+ // Performance QA: preload parameters with at most four concurrent API requests.
+ // Preserve test order and the existing report-entry rendering logic.
+ const entryTests=activeRecord.tests;
+ const entryParams=new Array(entryTests.length);
+ let entryCursor=0;
+ async function entryWorker(){
+   while(entryCursor<entryTests.length){
+     const idx=entryCursor++;
+     const t=entryTests[idx];
+     let params=await getDatabaseParameters(t.id);
+     if(!params.length) params=getTemplate(t.name);
+     entryParams[idx]=params;
+   }
+ }
+ await Promise.all(Array.from({length:Math.min(4,entryTests.length)},()=>entryWorker()));
  for(let j=0;j<activeRecord.tests.length;j++){
    const t=activeRecord.tests[j];
-   let params=await getDatabaseParameters(t.id);
-   if(!params.length) params=getTemplate(t.name);
+   const params=entryParams[j];
    const group=document.createElement("tr");
    group.className="test-group-row";
    const ts=testStatus(t), tsi=statusInfo(ts);
@@ -2126,22 +2149,30 @@ function fullResultGraphHtml(t, params, saved){
 const rayyanReportParameterCache = new Map();
 
 async function preloadReportParameters(tests){
- rayyanReportParameterCache.clear();
-
- for(const t of (tests||[])){
-   let params=[];
-   try{
-     params=await getDatabaseParameters(t.id);
-   }catch(e){
-     console.warn("Report parameter preload failed:",t?.name,e);
+ // QA performance: fetch independent Test Master parameter lists concurrently,
+ // with a small limit to avoid overwhelming the API/database.
+ const selected=Array.from(tests||[]);
+ const loaded=new Array(selected.length);
+ let cursor=0;
+ async function worker(){
+   while(cursor<selected.length){
+     const index=cursor++;
+     const t=selected[index];
+     let params=[];
+     try{
+       params=await getDatabaseParameters(t.id);
+     }catch(e){
+       console.warn("Report parameter preload failed:",t?.name,e);
+     }
+     if(!params.length && apiOnline) throw new Error('Cannot print '+t.name+': database parameter list unavailable.');
+     if(!params.length) params=getTemplate(t.name);
+     loaded[index]=[String(t.key||t.id||t.name),params];
    }
-
-   if(!params.length && apiOnline) throw new Error('Cannot print '+t.name+': database parameter list unavailable.');
-   if(!params.length && apiOnline) throw new Error("Database parameters missing for "+t.name);
-   if(!params.length) params=getTemplate(t.name);
-
-   rayyanReportParameterCache.set(String(t.key||t.id||t.name),params);
  }
+ await Promise.all(Array.from({length:Math.min(4,selected.length)},()=>worker()));
+ // Do not expose partially loaded parameters if any test fails validation.
+ rayyanReportParameterCache.clear();
+ for(const [key,params] of loaded)rayyanReportParameterCache.set(key,params);
 }
 
 function reportSectionHtml(t){
@@ -4156,18 +4187,28 @@ v57UpdateNav();
 function v62TestMetaAll(){try{return JSON.parse(localStorage.getItem('ryl_test_meta_v62')||'{}')}catch(e){return {}}}
 function v62GetTestMeta(code){return v62TestMetaAll()[String(code||'').toUpperCase()]||{}}
 function v62SaveTestMeta(code,meta){const all=v62TestMetaAll();all[String(code||'').toUpperCase()]=meta;localStorage.setItem('ryl_test_meta_v62',JSON.stringify(all));}
-let doctorMasterRows=[];try{doctorMasterRows=JSON.parse(localStorage.getItem('ryl_doctors_v62')||'[]')}catch(e){doctorMasterRows=[]}
+// Local records remain untouched as a recovery backup. Never auto-merge browser data.
+let doctorMasterRows=[];
 let editingDoctorId=null;
-function v62PersistDoctors(){localStorage.setItem('ryl_doctors_v62',JSON.stringify(doctorMasterRows));refreshDoctorSuggestions();}
+let doctorMasterLoaded=false;
+const doctorMasterLocalKey='ryl_doctors_v62';
+function doctorMasterLocalBackup(){try{return JSON.parse(localStorage.getItem(doctorMasterLocalKey)||'[]')}catch{return []}}
+function doctorMasterNorm(v){return String(v||'').toUpperCase().replace(/[^A-Z0-9]/g,'')}
+function v62PersistDoctors(){refreshDoctorSuggestions();}
 function refreshDoctorSuggestions(){const dl=document.getElementById('doctorSuggestions');if(!dl)return;dl.innerHTML=doctorMasterRows.filter(d=>d.active!==false).map(d=>`<option value="${escapeHtml(d.name)}">${escapeHtml([d.clinic,d.phone].filter(Boolean).join(' • '))}</option>`).join('');}
 function v62FindDoctor(value){const q=String(value||'').trim().toLowerCase();return doctorMasterRows.find(d=>d.active!==false&&(String(d.name||'').toLowerCase()===q||String(d.clinic||'').toLowerCase()===q));}
 function v62DoctorInputChanged(){const el=document.getElementById('doctor'),info=document.getElementById('doctorSelectedInfo');if(!el||!info)return;const d=v62FindDoctor(el.value);info.textContent=d?[d.clinic,d.phone,d.speciality].filter(Boolean).join(' • '):'';if(d)el.dataset.doctorId=d.id;else delete el.dataset.doctorId;}
-function clearDoctorForm(){editingDoctorId=null;['docName','docClinic','docPhone','docSpeciality','docAddress'].forEach(id=>{const e=document.getElementById(id);if(e)e.value=''});const a=document.getElementById('docActive');if(a)a.value='true';const st=document.getElementById('doctorMasterStatus');if(st)st.textContent='';}
-function saveDoctorMaster(){const name=document.getElementById('docName').value.trim();if(!name){alert('Doctor Name is required.');return;}const row={id:editingDoctorId||('DOC-'+Date.now()),name,clinic:document.getElementById('docClinic').value.trim(),phone:document.getElementById('docPhone').value.trim(),speciality:document.getElementById('docSpeciality').value.trim(),address:document.getElementById('docAddress').value.trim(),active:document.getElementById('docActive').value==='true'};const idx=doctorMasterRows.findIndex(d=>d.id===editingDoctorId);if(idx>=0)doctorMasterRows[idx]=row;else doctorMasterRows.push(row);v62PersistDoctors();renderDoctorMaster();clearDoctorForm();const st=document.getElementById('doctorMasterStatus');if(st)st.textContent='Doctor saved successfully and linked with Ref by.';}
-function editDoctorMaster(id){const d=doctorMasterRows.find(x=>x.id===id);if(!d)return;editingDoctorId=id;document.getElementById('docName').value=d.name||'';document.getElementById('docClinic').value=d.clinic||'';document.getElementById('docPhone').value=d.phone||'';document.getElementById('docSpeciality').value=d.speciality||'';document.getElementById('docAddress').value=d.address||'';document.getElementById('docActive').value=d.active===false?'false':'true';page('doctors');window.scrollTo({top:0,behavior:'smooth'});}
-function toggleDoctorMaster(id){const d=doctorMasterRows.find(x=>x.id===id);if(!d)return;d.active=d.active===false?true:false;v62PersistDoctors();renderDoctorMaster();}
-function renderDoctorMaster(){const tb=document.getElementById('doctorMasterBody');if(!tb)return;const q=(document.getElementById('doctorMasterSearch')?.value||'').trim().toLowerCase();const rows=doctorMasterRows.filter(d=>!q||[d.name,d.clinic,d.phone,d.speciality].some(v=>String(v||'').toLowerCase().includes(q)));tb.innerHTML=rows.map(d=>`<tr><td><b>${escapeHtml(d.name)}</b></td><td>${escapeHtml(d.clinic||'—')}</td><td>${escapeHtml(d.phone||'—')}</td><td>${escapeHtml(d.speciality||'—')}</td><td class="${d.active===false?'doctor-status-inactive':'doctor-status-active'}">${d.active===false?'Inactive':'Active'}</td><td><button class="btn light" onclick="editDoctorMaster('${d.id}')">✏️ Edit</button> <button class="btn light" onclick="toggleDoctorMaster('${d.id}')">${d.active===false?'✓ Activate':'⏸ Disable'}</button></td></tr>`).join('')||'<tr><td colspan="6" style="text-align:center;color:#71818c;padding:20px">No doctors added yet.</td></tr>';}
-document.addEventListener('DOMContentLoaded',()=>{refreshDoctorSuggestions();renderDoctorMaster();const d=document.getElementById('doctor');if(d){d.addEventListener('input',v62DoctorInputChanged);d.addEventListener('change',v62DoctorInputChanged);}});
+function doctorMasterStatus(msg){const e=document.getElementById('doctorMasterStatus');if(e)e.textContent=msg;}
+async function loadDoctorMaster(){try{const r=await apiRequest('/api/admin/doctor-master');if(!r.ok||!Array.isArray(r.doctors))throw Error('Invalid server response');doctorMasterRows=r.doctors;doctorMasterLoaded=true;refreshDoctorSuggestions();renderDoctorMaster();doctorMasterStatus('Synced with central database • '+doctorMasterRows.length+' doctor(s)');return true;}catch(e){doctorMasterLoaded=false;doctorMasterRows=[];refreshDoctorSuggestions();renderDoctorMaster();doctorMasterStatus('SYNC ERROR: '+e.message+' • Local edits disabled.');return false;}}
+function clearDoctorForm(){editingDoctorId=null;['docName','docClinic','docPhone','docSpeciality','docAddress'].forEach(id=>{const e=document.getElementById(id);if(e)e.value=''});const a=document.getElementById('docActive');if(a)a.value='true';}
+function doctorMasterForm(){return {name:document.getElementById('docName').value.trim(),clinic:document.getElementById('docClinic').value.trim(),phone:document.getElementById('docPhone').value.trim(),speciality:document.getElementById('docSpeciality').value.trim(),address:document.getElementById('docAddress').value.trim(),active:document.getElementById('docActive').value==='true'}}
+async function saveDoctorMaster(){if(!doctorMasterLoaded)return doctorMasterStatus('Database not connected. No changes saved.');const d=doctorMasterForm();if(!d.name)return alert('Doctor Name is required.');try{const url=editingDoctorId?'/api/admin/doctor-master/'+encodeURIComponent(editingDoctorId):'/api/admin/doctor-master';await apiRequest(url,{method:editingDoctorId?'PATCH':'POST',body:JSON.stringify(d)});clearDoctorForm();await loadDoctorMaster();doctorMasterStatus('Doctor saved in central database.');}catch(e){doctorMasterStatus('Save failed: '+e.message);}}
+function editDoctorMaster(id){const d=doctorMasterRows.find(x=>String(x.id)===String(id));if(!d)return;editingDoctorId=d.id;document.getElementById('docName').value=d.name||'';document.getElementById('docClinic').value=d.clinic||'';document.getElementById('docPhone').value=d.phone||'';document.getElementById('docSpeciality').value=d.speciality||'';document.getElementById('docAddress').value=d.address||'';document.getElementById('docActive').value=d.active===false?'false':'true';page('doctors');window.scrollTo({top:0,behavior:'smooth'});}
+async function toggleDoctorMaster(id){if(!doctorMasterLoaded)return;const d=doctorMasterRows.find(x=>String(x.id)===String(id));if(!d)return;const next=!d.active;if(!confirm((next?'Activate ':'Disable ')+d.name+'?'))return;try{await apiRequest('/api/admin/doctor-master/'+d.id,{method:'PATCH',body:JSON.stringify({...d,active:next})});await loadDoctorMaster();}catch(e){doctorMasterStatus('Change rejected: '+e.message);}}
+function renderDoctorMaster(){const tb=document.getElementById('doctorMasterBody');if(!tb)return;const q=(document.getElementById('doctorMasterSearch')?.value||'').trim().toLowerCase();const rows=doctorMasterRows.filter(d=>!q||[d.name,d.clinic,d.phone,d.speciality].some(v=>String(v||'').toLowerCase().includes(q)));tb.innerHTML=rows.map(d=>`<tr><td><b>${escapeHtml(d.name)}</b></td><td>${escapeHtml(d.clinic||'—')}</td><td>${escapeHtml(d.phone||'—')}</td><td>${escapeHtml(d.speciality||'—')}</td><td class="${d.active===false?'doctor-status-inactive':'doctor-status-active'}">${d.active===false?'Inactive':'Active'}</td><td><button class="btn light" onclick="editDoctorMaster(${Number(d.id)})">✏️ Edit</button> <button class="btn light" onclick="toggleDoctorMaster(${Number(d.id)})">${d.active===false?'✓ Activate':'⏸ Disable'}</button></td></tr>`).join('')||'<tr><td colspan="6" style="text-align:center;color:#71818c;padding:20px">No backend doctors found.</td></tr>';}
+// Explicit one-time migration; only local records not already represented in backend are offered.
+async function doctorMasterImportLocal(){if(!doctorMasterLoaded)return doctorMasterStatus('Connect to server first.');const local=doctorMasterLocalBackup();const missing=local.filter(d=>d.name&&!doctorMasterRows.some(x=>doctorMasterNorm(x.name)===doctorMasterNorm(d.name)));if(!missing.length)return doctorMasterStatus('No unmatched local doctors on this computer.');if(!confirm('Import '+missing.length+' unmatched local doctor(s) from THIS browser to central database? Existing doctors will not be overwritten.'))return;let done=0,failed=[];for(const d of missing){try{await apiRequest('/api/admin/doctor-master',{method:'POST',body:JSON.stringify(d)});done++;}catch(e){failed.push(d.name+': '+e.message)}}await loadDoctorMaster();doctorMasterStatus('Imported '+done+' local doctor(s). '+(failed.length?'Not imported: '+failed.join('; '):'Local backup preserved.'));}
+document.addEventListener('DOMContentLoaded',()=>{const tb=document.getElementById('doctorMasterBody');if(tb){const b=document.createElement('div');b.style.cssText='margin:8px 0;display:flex;gap:8px;flex-wrap:wrap';b.innerHTML='<button type="button" class="btn light" onclick="loadDoctorMaster()">🔄 Sync Doctors</button><button type="button" class="btn light" onclick="doctorMasterImportLocal()">Import This Computer’s Old Doctors</button>';{const table=tb.closest('table');if(table?.parentNode)table.parentNode.insertBefore(b,table);}}const d=document.getElementById('doctor');if(d){d.addEventListener('input',v62DoctorInputChanged);d.addEventListener('change',v62DoctorInputChanged);}loadDoctorMaster();document.addEventListener('visibilitychange',()=>{if(!document.hidden)loadDoctorMaster()});});
 </script>
 <style id="v63-interpretation-fix-css">
 .v63-test-interpretation{
@@ -4637,7 +4678,7 @@ document.addEventListener('DOMContentLoaded',()=>{refreshDoctorSuggestions();ren
  let originalMR='', v68Rows=[],v68Page=1,v68Total=0;
 
  function normalizeApiPatient(x){
-   return {mr:x.mr_number||x.mr||'',name:x.patient_name||x.name||'',father:x.father_husband||x.father||'',age:x.age||'',gender:x.gender||'',phone:x.phone||'',cnic:x.cnic||'',doctor:x.ref_by||x.doctor||'',regLocation:x.registration_location||x.regLocation||'Head Office',regDate:x.registration_at||x.regDate||''};
+   return {mr:x.mr_number||x.mr||'',name:x.patient_name||x.name||'',title:x.title||x.patient_title||'',father:x.father_husband||x.father||'',age:x.age||'',gender:x.gender||'',phone:x.phone||'',cnic:x.cnic||'',doctor:x.ref_by||x.doctor||'',regLocation:x.registration_location||x.regLocation||'Head Office',regDate:x.registration_at||x.regDate||''};
  }
  function localPatients(){try{return JSON.parse(localStorage.getItem('ryl_patients')||'[]')}catch(e){return []}}
  function localInvoices(){try{return JSON.parse(localStorage.getItem('ryl_invoices')||'[]')}catch(e){return []}}
@@ -10006,7 +10047,7 @@ body.rayyan-auth-ready #rayyanSessionBar{display:flex}
     try{
       if(!testId || !apiOnline) return [];
       const data=await apiRequest(`/api/tests/${testId}/parameters`);
-      return (data||[]).map(p=>[p.parameter_name||'',p.unit||'',p.ref_male||p.ref_female||p.ref_children||'',p.id||p.parameter_id||'',p.critical_low??'',p.critical_high??'']);
+      return (data||[]).map(p=>[p.parameter_name||'',p.unit||'',rayyanPatientReferenceRange(p),p.id||p.parameter_id||'',p.critical_low??'',p.critical_high??'']);
     }catch(error){console.error('Parameter API error:',error);return []}
   };
 
@@ -10066,7 +10107,7 @@ body.rayyan-auth-ready #rayyanSessionBar{display:flex}
     const map=new Map();
     (rows||[]).forEach(p=>{
       const key=v135Norm(p.parameter_name);
-      if(key)map.set(key,{id:p.id||p.parameter_id,name:p.parameter_name||'',unit:p.unit||'',ref:p.ref_male||p.ref_female||p.ref_children||''});
+      if(key)map.set(key,{id:p.id||p.parameter_id,name:p.parameter_name||'',unit:p.unit||'',ref:rayyanPatientReferenceRange(p)});
     });
     return map;
   }
@@ -12618,8 +12659,8 @@ function printProReport(key){const d=proReportData[key];if(!d)return alert('Plea
     busy=(async()=>{
       window.rayyanLiveSnapshot=null; // Fail closed: never show a stale cross-device snapshot.
       const records=[];
-      for(let offset=0;offset<10000;offset+=100){
-        const response=await apiRequest('/api/results-center/snapshot?'+new URLSearchParams({limit:'100',offset:String(offset)}));
+      for(let offset=0;offset<10000;offset+=200){
+        const response=await apiRequest('/api/results-center/snapshot?'+new URLSearchParams({limit:'200',offset:String(offset)}));
         if(!response?.ok||!Array.isArray(response.rows))throw new Error('Invalid Results Center snapshot');
         records.push(...response.rows);
         if(!response.has_more)break;
@@ -12630,7 +12671,7 @@ function printProReport(key){const d=proReportData[key];if(!d)return alert('Plea
         const mr=String(r.mr_number||'');
         if(!mr)continue;
         patients.set(mr.toLowerCase(),{
-          mr,name:r.patient_name||'',father:r.father_husband||'',age:r.age||'',
+          mr,name:r.patient_name||'',title:r.title||r.patient_title||'',father:r.father_husband||'',age:r.age||'',
           gender:r.gender||'',phone:r.phone||'',cnic:r.cnic||'',doctor:r.ref_by||'',
           regLocation:r.registration_location||'',regDate:r.registration_at||'',
           createdAt:r.registration_at||r.created_at||''
@@ -12647,12 +12688,12 @@ function printProReport(key){const d=proReportData[key];if(!d)return alert('Plea
         });
       }
       // Include registration-only patients without trusting device-local storage.
-      for(let offset=0;offset<10000;offset+=100){
-        const response=await apiRequest('/api/results-center/uninvoiced?'+new URLSearchParams({limit:'100',offset:String(offset)}));
+      for(let offset=0;offset<10000;offset+=200){
+        const response=await apiRequest('/api/results-center/uninvoiced?'+new URLSearchParams({limit:'200',offset:String(offset)}));
         if(!response?.ok||!Array.isArray(response.rows))throw new Error('Invalid uninvoiced patient snapshot');
         for(const r of response.rows){
           const mr=String(r.mr_number||'');if(!mr)continue;
-          patients.set(mr.toLowerCase(),{mr,name:r.patient_name||'',father:r.father_husband||'',
+          patients.set(mr.toLowerCase(),{mr,name:r.patient_name||'',title:r.title||r.patient_title||'',father:r.father_husband||'',
             age:r.age||'',gender:r.gender||'',phone:r.phone||'',cnic:r.cnic||'',
             doctor:r.ref_by||'',regLocation:r.registration_location||'',
             regDate:r.registration_at||'',createdAt:r.registration_at||''});
@@ -12679,8 +12720,9 @@ function printProReport(key){const d=proReportData[key];if(!d)return alert('Plea
         const q=originalQueue();
         // Existing queue logic derives status from local records. Replace it with
         // database status, and do not rely on browser-specific cached results.
+        const invoiceByNo=new Map(snapshot.invoices.map(inv=>[inv.invoiceNo,inv]));
         for(const record of q){
-          const inv=snapshot.invoices.find(x=>x.invoiceNo===record.invoiceNo);
+          const inv=invoiceByNo.get(record.invoiceNo);
           if(!inv)continue;
           record.tests.forEach((t,i)=>{
             const item=inv.items[i];
@@ -12718,13 +12760,8 @@ function printProReport(key){const d=proReportData[key];if(!d)return alert('Plea
     if(apiOnline){try{await sync()}catch(e){alert('Report synchronization failed: '+e.message);return}}
     return oldViewer.apply(this,arguments);
   };
-  document.addEventListener('click',e=>{
-    if(!e.target.closest('[data-page="reports"]'))return;
-    setTimeout(async()=>{
-      try{await sync();buildConnectedQueue();renderResultQueue()}
-      catch(err){console.error(err);alert('Live Results Center unavailable: '+err.message)}
-    },150);
-  });
+  // PERFORMANCE QA: page('reports') already performs the authoritative refresh.
+  // Avoid a second redundant synchronization on the same navigation click.
   window.addEventListener('pageshow',()=>{
     if(!apiOnline)return;
     sync().then(()=>{if(typeof renderResultQueue==='function'){buildConnectedQueue();renderResultQueue()}}).catch(console.warn);
@@ -12739,16 +12776,23 @@ function printProReport(key){const d=proReportData[key];if(!d)return alert('Plea
  function build(){if(el('ryDoctorAdminModal'))return;
   const m=document.createElement('div');m.id='ryDoctorAdminModal';m.style.cssText='position:fixed;inset:0;z-index:15000;background:#001b2a99;display:none;align-items:center;justify-content:center;padding:16px';
   m.innerHTML="<div style=\"width:min(960px,98vw);max-height:90vh;overflow:auto;background:white;color:#183047;padding:22px;border-radius:14px\"><div style=\"display:flex;justify-content:space-between;align-items:center\"><h2>Doctor Portal Accounts</h2><button type=\"button\" onclick=\"rayyanDoctorAdmin.close()\">Close</button></div><p style=\"font-size:12px\">Admin only. Select an existing backend doctor; local referral entries may require linking. Never create duplicate doctors.</p><p id=\"ryDocStatus\" role=\"status\"></p><div style=\"display:grid;grid-template-columns:1fr 1fr;gap:12px\"><label>Backend doctor<select id=\"ryDocSelect\" style=\"width:100%\"></select></label><label>Portal username<input id=\"ryDocUsername\" autocomplete=\"off\" style=\"width:100%\"></label><label>New password (12+ characters)<input type=\"password\" id=\"ryDocPassword\" autocomplete=\"new-password\" style=\"width:100%\"></label></div><div style=\"margin:12px 0;display:flex;gap:8px\"><button type=\"button\" onclick=\"rayyanDoctorAdmin.create()\">Create Inactive Account</button><button type=\"button\" onclick=\"rayyanDoctorAdmin.refresh()\">Refresh List</button></div><div style=\"overflow-x:auto\"><table style=\"width:100%;text-align:left\"><thead><tr><th>Doctor</th><th>Doctor Code</th><th>Portal Username</th><th>Status</th><th>Action</th></tr></thead><tbody id=\"ryDocRows\"></tbody></table></div><p style=\"font-size:12px\">New accounts remain inactive until enabled. Passwords are never displayed.</p></div>";
+  const panel=document.createElement('section');
+  panel.style.cssText='margin:14px 0;padding:12px;border:1px solid #b9d5e7;border-radius:9px;background:#f5fbff';
+  panel.innerHTML='<b>Register Existing Referral Doctor in Backend</b><p style="font-size:12px;margin:6px 0">Select a doctor already saved in Doctor Master. This creates a backend record only; it does not automatically assign existing patients.</p><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:end"><label style="flex:2;min-width:180px">Doctor Master entry<select id="ryLocalDoctorSelect" style="width:100%;padding:8px"></select></label><label style="flex:1;min-width:135px">Unique doctor code<input id="ryNewDoctorCode" maxlength="30" placeholder="DR-FARAN" style="width:100%;padding:8px"></label><button type="button" id="ryRegisterBackendDoctor" onclick="rayyanDoctorAdmin.registerBackend()">Register Backend Doctor</button></div>';
+  m.querySelector('#ryDocStatus').before(panel);
   document.body.appendChild(m);
  }
  function status(t){el('ryDocStatus').textContent=t}
+ function localDoctors(){return (typeof doctorMasterRows!=='undefined'&&Array.isArray(doctorMasterRows))?doctorMasterRows:[]}
+ function fillLocalDoctors(){const select=el('ryLocalDoctorSelect');if(!select)return;const rows=localDoctors().filter(x=>x.active!==false);select.innerHTML='<option value="">Select existing Doctor Master entry</option>'+rows.map(x=>`<option value="${esc(x.id)}">${esc(x.name)} — ${esc(x.clinic||'')}</option>`).join('');select.onchange=()=>{const d=rows.find(x=>String(x.id)===select.value);if(d){el('ryNewDoctorCode').value=('DR-'+String(d.name||'').replace(/^DR\.?\s*/i,'').toUpperCase().replace(/[^A-Z0-9]+/g,'-').replace(/^-|-$/g,'')).slice(0,30)}}}
+ async function registerBackend(){const selected=el('ryLocalDoctorSelect')?.value;const d=localDoctors().find(x=>String(x.id)===selected);const code=String(el('ryNewDoctorCode')?.value||'').trim().toUpperCase();if(!d||d.active===false){status('Select an active existing Doctor Master entry first.');return}if(!/^[-A-Z0-9]{2,30}$/.test(code)){status('Doctor code must contain 2–30 uppercase letters, numbers or hyphens.');return}try{await refresh();if(doctors.some(x=>String(x.name||'').trim().toLowerCase()===String(d.name).trim().toLowerCase()||String(x.doctor_code||'').toUpperCase()===code)){status('This doctor name or code already exists in backend. No duplicate created.');return}if(!confirm('Register '+d.name+' ('+code+') as a NEW backend doctor? Existing patient referrals will NOT be automatically linked.'))return;const btn=el('ryRegisterBackendDoctor');btn.disabled=true;try{const result=await apiRequest('/api/admin/doctors',{method:'POST',body:JSON.stringify({name:d.name,doctorCode:code,phone:d.phone||'',clinicName:d.clinic||'',clinicAddress:d.address||''})});if(result?.ok===false)throw new Error(result.error||'Registration failed');await refresh();status('Backend doctor registered. Select doctor in dropdown and create an inactive portal account. Existing patient assignments still require verification.')}finally{btn.disabled=false}}catch(e){status('Backend registration failed: '+e.message)}}
  async function refresh(){try{status('Loading backend doctors...');const d=await apiRequest('/api/admin/doctors');if(!d.ok||!Array.isArray(d.doctors))throw new Error('Invalid doctor list');doctors=d.doctors;el('ryDocSelect').innerHTML='<option value="">Select backend doctor</option>'+doctors.filter(x=>x.active&&!x.account_id).map(x=>`<option value="${Number(x.id)}">${esc(x.name)} — ${esc(x.doctor_code)}</option>`).join('');el('ryDocRows').innerHTML=doctors.map(x=>`<tr><td>${esc(x.name)}</td><td>${esc(x.doctor_code)}</td><td>${esc(x.username||'—')}</td><td>${x.account_id?(x.account_active?'Active':'Inactive'):'No account'}</td><td>${x.account_id?`<button type="button" onclick="rayyanDoctorAdmin.toggle(${Number(x.account_id)},${!x.account_active})">${x.account_active?'Disable':'Enable'}</button> <button type="button" onclick="rayyanDoctorAdmin.reset(${Number(x.account_id)})">Reset Password</button>`:'—'}</td></tr>`).join('')||'<tr><td colspan="5">No backend doctors found</td></tr>';status('Backend doctor list loaded.')}catch(e){status('Unable to load doctors: '+e.message)}}
- async function open(){if(window.rayyanAuth?.getUser?.()?.role!=='Main Lab Admin'){alert('Admin access required');return}build();el('ryDoctorAdminModal').style.display='flex';await refresh()}
+ async function open(){if(window.rayyanAuth?.getUser?.()?.role!=='Main Lab Admin'){alert('Admin access required');return}build();fillLocalDoctors();el('ryDoctorAdminModal').style.display='flex';await refresh()}
  function close(){if(el('ryDoctorAdminModal'))el('ryDoctorAdminModal').style.display='none'}
  async function create(){const doctorId=Number(el('ryDocSelect').value),username=el('ryDocUsername').value.trim(),password=el('ryDocPassword').value;if(!doctorId||username.length<3||password.length<12){status('Choose a backend doctor, username (3+), and password (12+).');return}try{await apiRequest('/api/doctor-portal/accounts',{method:'POST',body:JSON.stringify({doctorId,username,password})});el('ryDocPassword').value='';status('Account created inactive. Verify identity before enabling.');await refresh()}catch(e){status('Account creation failed: '+e.message)}}
  async function toggle(id,active){if(active&&!confirm('Verify doctor identity before enabling this account. Continue?'))return;try{await apiRequest('/api/doctor-portal/accounts/'+id+'/active',{method:'PATCH',body:JSON.stringify({active})});await refresh()}catch(e){status('Unable to update account: '+e.message)}}
  async function reset(id){const password=prompt('Enter a NEW password (12+ characters). Do not share it in chat.');if(password===null)return;if(password.length<12){status('Password must be at least 12 characters');return}try{await apiRequest('/api/doctor-portal/accounts/'+id+'/password',{method:'PATCH',body:JSON.stringify({password})});status('Password reset. Previous doctor sessions revoked.')}catch(e){status('Password reset failed: '+e.message)}}
- window.rayyanDoctorAdmin={open,close,refresh,create,toggle,reset};
+ window.rayyanDoctorAdmin={open,close,refresh,create,toggle,reset,registerBackend};
 })();
 </script>
 <style id="rayyan-coag-serology-prominence-20261020">
