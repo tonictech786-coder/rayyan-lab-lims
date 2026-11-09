@@ -12637,8 +12637,8 @@ function printProReport(key){const d=proReportData[key];if(!d)return alert('Plea
     busy=(async()=>{
       window.rayyanLiveSnapshot=null; // Fail closed: never show a stale cross-device snapshot.
       const records=[];
-      for(let offset=0;offset<10000;offset+=100){
-        const response=await apiRequest('/api/results-center/snapshot?'+new URLSearchParams({limit:'100',offset:String(offset)}));
+      for(let offset=0;offset<10000;offset+=200){
+        const response=await apiRequest('/api/results-center/snapshot?'+new URLSearchParams({limit:'200',offset:String(offset)}));
         if(!response?.ok||!Array.isArray(response.rows))throw new Error('Invalid Results Center snapshot');
         records.push(...response.rows);
         if(!response.has_more)break;
@@ -12666,8 +12666,8 @@ function printProReport(key){const d=proReportData[key];if(!d)return alert('Plea
         });
       }
       // Include registration-only patients without trusting device-local storage.
-      for(let offset=0;offset<10000;offset+=100){
-        const response=await apiRequest('/api/results-center/uninvoiced?'+new URLSearchParams({limit:'100',offset:String(offset)}));
+      for(let offset=0;offset<10000;offset+=200){
+        const response=await apiRequest('/api/results-center/uninvoiced?'+new URLSearchParams({limit:'200',offset:String(offset)}));
         if(!response?.ok||!Array.isArray(response.rows))throw new Error('Invalid uninvoiced patient snapshot');
         for(const r of response.rows){
           const mr=String(r.mr_number||'');if(!mr)continue;
@@ -12698,8 +12698,9 @@ function printProReport(key){const d=proReportData[key];if(!d)return alert('Plea
         const q=originalQueue();
         // Existing queue logic derives status from local records. Replace it with
         // database status, and do not rely on browser-specific cached results.
+        const invoiceByNo=new Map(snapshot.invoices.map(inv=>[inv.invoiceNo,inv]));
         for(const record of q){
-          const inv=snapshot.invoices.find(x=>x.invoiceNo===record.invoiceNo);
+          const inv=invoiceByNo.get(record.invoiceNo);
           if(!inv)continue;
           record.tests.forEach((t,i)=>{
             const item=inv.items[i];
@@ -12737,13 +12738,8 @@ function printProReport(key){const d=proReportData[key];if(!d)return alert('Plea
     if(apiOnline){try{await sync()}catch(e){alert('Report synchronization failed: '+e.message);return}}
     return oldViewer.apply(this,arguments);
   };
-  document.addEventListener('click',e=>{
-    if(!e.target.closest('[data-page="reports"]'))return;
-    setTimeout(async()=>{
-      try{await sync();buildConnectedQueue();renderResultQueue()}
-      catch(err){console.error(err);alert('Live Results Center unavailable: '+err.message)}
-    },150);
-  });
+  // PERFORMANCE QA: page('reports') already performs the authoritative refresh.
+  // Avoid a second redundant synchronization on the same navigation click.
   window.addEventListener('pageshow',()=>{
     if(!apiOnline)return;
     sync().then(()=>{if(typeof renderResultQueue==='function'){buildConnectedQueue();renderResultQueue()}}).catch(console.warn);
