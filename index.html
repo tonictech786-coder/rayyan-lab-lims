@@ -1762,7 +1762,7 @@ function buildConnectedQueue(){
    invoiceByCompositeKey.set(String(inv.mr)+'|'+String(inv.invoiceNo||''),inv);
  }
  for(const key of Object.keys(saved)){
-   const match=key.match(/^(.*_\d+)(?:_.*)?$/);
+   const match=key.match(/^(.+?_\d+)(?:_|$)/);
    if(match){if(!savedKeysByTest.has(match[1]))savedKeysByTest.set(match[1],[]);savedKeysByTest.get(match[1]).push(key)}
  }
  // Every registered patient is visible. Tests come from saved invoices.
