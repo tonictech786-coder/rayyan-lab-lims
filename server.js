@@ -335,6 +335,28 @@ app.post("/api/auth/login", limitLogin, async (req, res) => {
   }
 });
 
+// QA: read-only approved reference rules; fail closed on DB errors.
+app.get('/api/reference-rules/approved', requireAuth, async (req, res) => {
+  try {
+    const result = await pool.query(`
+      SELECT rr.parameter_id, rr.age_min_years, rr.age_max_years,
+             rr.sex, rr.unit, rr.low, rr.high
+      FROM public.parameter_reference_rules rr
+      JOIN public.test_parameters p ON p.id = rr.parameter_id
+      WHERE rr.approved = TRUE AND rr.enabled = TRUE
+        AND rr.approved_at IS NOT NULL
+        AND rr.interpretation_snapshot = COALESCE(p.interpretation, '')
+        AND LOWER(BTRIM(rr.unit)) = LOWER(BTRIM(p.unit))
+      ORDER BY rr.parameter_id, rr.age_min_years, rr.age_max_years, rr.id
+    `);
+    res.set('Cache-Control', 'no-store');
+    return res.json({ok:true, rules:result.rows});
+  } catch (error) {
+    console.error('Approved reference rules query failed:', error);
+    return res.status(503).json({ok:false,error:'Approved reference rules unavailable'});
+  }
+});
+
 app.get("/api/auth/me", requireAuth, async (req, res) => {
   try {
     const result = await pool.query(
