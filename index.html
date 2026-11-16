@@ -1755,19 +1755,9 @@ function readResults(){return JSON.parse(localStorage.getItem("ryl_result_record
 function buildConnectedQueue(){
  const live=(apiOnline && window.rayyanLiveSnapshot)||null;
  const patients=live?live.patients:readPatients(), invoices=live?live.invoices:readInvoices(), saved=readResults(), q=[];
- const invoicesByMR=new Map(), invoiceByCompositeKey=new Map(), savedKeysByTest=new Map();
- for(const inv of invoices){
-   if(!invoicesByMR.has(inv.mr))invoicesByMR.set(inv.mr,[]);
-   invoicesByMR.get(inv.mr).push(inv);
-   invoiceByCompositeKey.set(String(inv.mr)+'|'+String(inv.invoiceNo||''),inv);
- }
- for(const key of Object.keys(saved)){
-   const match=key.match(/^(.+?_\d+)(?:_|$)/);
-   if(match){if(!savedKeysByTest.has(match[1]))savedKeysByTest.set(match[1],[]);savedKeysByTest.get(match[1]).push(key)}
- }
  // Every registered patient is visible. Tests come from saved invoices.
  patients.forEach(p=>{
-   const invs=invoicesByMR.get(p.mr)||[];
+   const invs=invoices.filter(x=>x.mr===p.mr);
    if(!invs.length){
      q.push({id:"",invoiceNo:"—",mr:p.mr,name:p.name,ageSex:(p.age||"—")+" / "+(p.gender||"—"),doctor:p.doctor||"—",tests:[],status:"pending",updated:"—",noInvoice:true,patientData:p});
    } else invs.forEach(inv=>{
@@ -1777,7 +1767,7 @@ function buildConnectedQueue(){
        return {id:it.id||it.test_id||"",name:testName,unit:r.unit||it.unit||"",ref:r.ref||it.ref||"See test reference",result:r.result||"",type:testName.toLowerCase().includes("lipid")?"lipid":"text",key};
      });
      const states=tests.map(t=>{
-       const keys=savedKeysByTest.get(t.key)||[];
+       const keys=Object.keys(saved).filter(k=>k===t.key||k.startsWith(t.key+"_"));
        const rs=keys.map(k=>saved[k]?.status).filter(Boolean);
        if(rs.length && rs.every(x=>x==="approved")) return "approved";
        if(rs.some(x=>x==="saved"||x==="approved")) return "saved";
@@ -1793,7 +1783,7 @@ function buildConnectedQueue(){
     filters, center isolation, statuses and pagination while ensuring a newly
     registered invoice appears at the top of page 1. */
  const queueTime=r=>{
-   const inv=invoiceByCompositeKey.get(String(r.mr)+'|'+String(r.invoiceNo||''));
+   const inv=invoices.find(x=>x.mr===r.mr && String(x.invoiceNo||'')===String(r.invoiceNo||''));
    const raw=inv?.createdAt||r.patientData?.createdAt||r.patientData?.regDate||'';
    const ms=Date.parse(raw);
    return Number.isFinite(ms)?ms:0;
@@ -1985,22 +1975,33 @@ function getTemplate(testName){
  const key=Object.keys(RESULT_TEMPLATES).find(k=>testName.toLowerCase().includes(k.toLowerCase())||k.toLowerCase().includes(testName.toLowerCase()));
  return key?RESULT_TEMPLATES[key]:[[testName,"","Enter result"]];
 }
-function resultFlag(value,ref){
- const n=parseFloat(value); if(!Number.isFinite(n)||!ref)return "";
- const nums=ref.match(/[\d.]+/g)||[];
- if(ref.includes("<")&&nums[0]&&n>=Number(nums[0]))return "H";
- if(ref.includes(">")&&nums[0]&&n<=Number(nums[0]))return "L";
- if(nums.length>=2){if(n<Number(nums[0]))return "L";if(n>Number(nums[1]))return "H";}
- return "";
+function rayyanStrictInterval(ref){
+ const s=String(ref??'').trim().replace(/[–—−]/g,'-');
+ let m=s.match(/^(-?\d+(?:\.\d+)?)\s*-\s*(-?\d+(?:\.\d+)?)$/);
+ if(m){const lo=Number(m[1]),hi=Number(m[2]);return lo<=hi?{lo,hi}:null;}
+ m=s.match(/^(<=|<|>=|>)\s*(-?\d+(?:\.\d+)?)$/);
+ if(m){const v=Number(m[2]);return m[1]==='<'||m[1]==='<='?{lo:null,hi:v}:{lo:v,hi:null};}
+ return null;
 }
+function rayyanClassify(value,ref){
+ const raw=String(value??'').trim();
+ if(!/^-?\d+(?:\.\d+)?$/.test(raw))return 'Not Evaluated';
+ const r=rayyanStrictInterval(ref);if(!r)return 'Not Evaluated';
+ const n=Number(raw);
+ const cmp=String(ref??'').trim();
+ if(/^<\s*-?\d/.test(cmp)&&n>=r.hi)return 'High';
+ if(/^>\s*-?\d/.test(cmp)&&n<=r.lo)return 'Low';
+ return r.lo!==null&&n<r.lo?'Low':r.hi!==null&&n>r.hi?'High':'Normal';
+}
+function resultFlag(value,ref){const s=rayyanClassify(value,ref);return s==='High'?'H':s==='Low'?'L':'';}
 /* QA: choose Test Master reference ranges using the active patient's recorded gender. */
 function rayyanPatientReferenceRange(parameter){
  const gender=String(activeRecord?.patientData?.gender||'').trim().toLowerCase();
  const male=parameter.ref_male||'',female=parameter.ref_female||'',child=parameter.ref_children||'';
- if(gender==='female'||gender==='f')return female||male||child;
- if(gender==='male'||gender==='m')return male||female||child;
+ if(gender==='female'||gender==='f')return female||child||'';
+ if(gender==='male'||gender==='m')return male||child||'';
  if(gender==='child'||gender==='children')return child||male||female;
- return male||female||child;
+ return (male&&female&&male===female)?male:'';
 }
 async function getDatabaseParameters(testId){
  try{
@@ -2023,10 +2024,24 @@ async function openResultByKey(encoded){
   document.getElementById("resultEntryCard").scrollIntoView({behavior:"smooth"});return;
  }
  body.innerHTML="";
+ // Performance QA: preload parameters with at most four concurrent API requests.
+ // Preserve test order and the existing report-entry rendering logic.
+ const entryTests=activeRecord.tests;
+ const entryParams=new Array(entryTests.length);
+ let entryCursor=0;
+ async function entryWorker(){
+   while(entryCursor<entryTests.length){
+     const idx=entryCursor++;
+     const t=entryTests[idx];
+     let params=await getDatabaseParameters(t.id);
+     if(!params.length) params=getTemplate(t.name);
+     entryParams[idx]=params;
+   }
+ }
+ await Promise.all(Array.from({length:Math.min(4,entryTests.length)},()=>entryWorker()));
  for(let j=0;j<activeRecord.tests.length;j++){
    const t=activeRecord.tests[j];
-   let params=await getDatabaseParameters(t.id);
-   if(!params.length) params=getTemplate(t.name);
+   const params=entryParams[j];
    const group=document.createElement("tr");
    group.className="test-group-row";
    const ts=testStatus(t), tsi=statusInfo(ts);
@@ -2085,27 +2100,14 @@ function approveResults(){
  document.getElementById("resultStatus").textContent="🟢 Result approved successfully.";
  renderResultQueue();
 }
-function parseRefRange(ref){
- const nums=(ref||"").match(/[\d.]+/g)||[];
- if(nums.length>=2)return {lo:Number(nums[0]),hi:Number(nums[1])};
- if((ref||"").includes("<")&&nums[0])return {lo:null,hi:Number(nums[0])};
- if((ref||"").includes(">")&&nums[0])return {lo:Number(nums[0]),hi:null};
- return {lo:null,hi:null};
-}
-function valueStatus(value,ref){
- const n=parseFloat(value); if(!Number.isFinite(n))return "Normal";
- const r=parseRefRange(ref);
- if(r.hi!==null&&n>r.hi)return "High";
- if(r.lo!==null&&n<r.lo)return "Low";
- return "Normal";
-}
+function parseRefRange(ref){return rayyanStrictInterval(ref)||{lo:null,hi:null};}
+function valueStatus(value,ref){return rayyanClassify(value,ref);}
 function graphPosition(value,ref){
- const n=parseFloat(value);if(!Number.isFinite(n))return null;
- const r=parseRefRange(ref);
- let lo=r.lo,hi=r.hi;
- if(lo===null&&hi!==null){lo=0;hi=hi*2}
- if(lo!==null&&hi===null){hi=lo*2}
- if(lo===null||hi===null||hi<=lo)return 50;
+ const r=rayyanStrictInterval(ref);if(!r||rayyanClassify(value,ref)==='Not Evaluated')return null;
+ const n=Number(value);let lo=r.lo,hi=r.hi;
+ if(lo===null&&hi!==null){lo=Math.min(0,hi-1);hi=Math.max(hi,lo+1)*2;}
+ if(hi===null&&lo!==null){hi=lo+Math.max(1,Math.abs(lo));}
+ if(hi<=lo)return null;
  return Math.max(2,Math.min(98,((n-lo)/(hi-lo))*50+25));
 }
 function escapeHtml(x){return String(x??"").replace(/[&<>"']/g,m=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[m]));}
@@ -2135,6 +2137,7 @@ function fullResultGraphHtml(t, params, saved){
    if(!String(value).trim()) return;
    const st=valueStatus(value,p[2]);
    const pos=graphPosition(value,p[2]);
+   if(pos===null || st==='Not Evaluated')return; // Do not draw a false normal graph for See Below.
    const statusClass=st.toLowerCase();
    const statusText=st==="High"?"High":st==="Low"?"Low":"Normal";
    rows.push(`<div class="graph-row-v41"><div class="graph-test-v41">${escapeHtml(p[0])}</div><div class="graph-scale-v41"><span class="graph-zone-v41 graph-low-v41"></span><span class="graph-zone-v41 graph-normal-v41"></span><span class="graph-zone-v41 graph-high-v41"></span><span class="graph-boundary-v41 graph-boundary-low-v41"></span><span class="graph-boundary-v41 graph-boundary-high-v41"></span><span class="graph-marker-v41" style="left:${pos}%"></span></div><div class="graph-range-v41">${escapeHtml(p[2]||"—")}</div><div class="graph-value-v41 ${statusClass}">${escapeHtml(value)}</div><div class="graph-status-v41 ${statusClass}">${statusText}</div></div>`);
@@ -2145,22 +2148,30 @@ function fullResultGraphHtml(t, params, saved){
 const rayyanReportParameterCache = new Map();
 
 async function preloadReportParameters(tests){
- rayyanReportParameterCache.clear();
-
- for(const t of (tests||[])){
-   let params=[];
-   try{
-     params=await getDatabaseParameters(t.id);
-   }catch(e){
-     console.warn("Report parameter preload failed:",t?.name,e);
+ // QA performance: fetch independent Test Master parameter lists concurrently,
+ // with a small limit to avoid overwhelming the API/database.
+ const selected=Array.from(tests||[]);
+ const loaded=new Array(selected.length);
+ let cursor=0;
+ async function worker(){
+   while(cursor<selected.length){
+     const index=cursor++;
+     const t=selected[index];
+     let params=[];
+     try{
+       params=await getDatabaseParameters(t.id);
+     }catch(e){
+       console.warn("Report parameter preload failed:",t?.name,e);
+     }
+     if(!params.length && apiOnline) throw new Error('Cannot print '+t.name+': database parameter list unavailable.');
+     if(!params.length) params=getTemplate(t.name);
+     loaded[index]=[String(t.key||t.id||t.name),params];
    }
-
-   if(!params.length && apiOnline) throw new Error('Cannot print '+t.name+': database parameter list unavailable.');
-   if(!params.length && apiOnline) throw new Error("Database parameters missing for "+t.name);
-   if(!params.length) params=getTemplate(t.name);
-
-   rayyanReportParameterCache.set(String(t.key||t.id||t.name),params);
  }
+ await Promise.all(Array.from({length:Math.min(4,selected.length)},()=>worker()));
+ // Do not expose partially loaded parameters if any test fails validation.
+ rayyanReportParameterCache.clear();
+ for(const [key,params] of loaded)rayyanReportParameterCache.set(key,params);
 }
 
 function reportSectionHtml(t){
@@ -4000,17 +4011,14 @@ var mr=document.getElementById('mr');if(mr&&mr.value)mr.dispatchEvent(new Event(
 \n<script id="v55-result-workspace-js">
 let v55TestIndex=0,v55ParamsCache={};
 function v55Key(){return activeRecord?encodeURIComponent(`${activeRecord.invoiceNo||''}|${activeRecord.mr||''}`):''}
-function v55StatusFor(t,localStatus){const s=localStatus===undefined?testStatus(t):localStatus,i=statusInfo(s);return {s,c:i[0],label:i[1]}}
+function v55StatusFor(t){const s=testStatus(t),i=statusInfo(s);return {s,c:i[0],label:i[1]}}
 async function openResultByKey(encoded){
  if(typeof window.rayyanHasPermission==='function' && !window.rayyanHasPermission('result.entry') && !window.rayyanHasPermission('result.approve')){
    alert('Result Entry is not permitted for this account. Approved reports can be viewed/printed from Reports.');
    return;
  }
  const key=decodeURIComponent(encoded),parts=key.split('|'),inv=parts[0],mr=parts.slice(1).join('|');
- // Reuse the current Results Center queue; rebuild only when the record is missing.
- activeRecord=connectedQueue.find(r=>(r.invoiceNo||'')===inv&&r.mr===mr);
- if(!activeRecord){buildConnectedQueue();activeRecord=connectedQueue.find(r=>(r.invoiceNo||'')===inv&&r.mr===mr)}
- if(!activeRecord)return;
+ buildConnectedQueue();activeRecord=connectedQueue.find(r=>(r.invoiceNo||'')===inv&&r.mr===mr);if(!activeRecord)return;
  document.getElementById('resultEntryCard').style.display='none';document.getElementById('reportPreviewCard').style.display='none';
  v55TestIndex=0;v55ParamsCache={};document.getElementById('v55ResultWorkspace').classList.add('open');document.body.style.overflow='hidden';
  const p=activeRecord;document.getElementById('v55TopInfo').textContent=`${p.name} • MR: ${p.mr} • Invoice: ${p.invoiceNo}`;
@@ -4019,13 +4027,7 @@ async function openResultByKey(encoded){
 }
 function v55CloseResult(){document.getElementById('v55ResultWorkspace').classList.remove('open');document.body.style.overflow='';activeRecord=null;renderResultQueue()}
 async function v55GetParams(t){if(v55ParamsCache[t.key])return v55ParamsCache[t.key];if(apiOnline&&!t.id)throw new Error("Invoice test has no database Test Master ID: "+t.name);let p=await getDatabaseParameters(t.id);if(apiOnline&&!p.length)throw new Error("Database parameters missing for "+t.name+"; report blocked to prevent incorrect values.");if(!p.length)p=getTemplate(t.name);return v55ParamsCache[t.key]=p}
-async function v55RenderTabs(){const box=document.getElementById('v55TestTabs');if(!activeRecord||!activeRecord.tests.length){box.innerHTML='<span class="muted">No tests in invoice.</span>';return}
- const localStore=readResults(), localKeys=Object.keys(localStore), statusByKey=new Map();
- for(const key of localKeys){const match=key.match(/^(.+?_\d+)(?:_|$)/);if(!match)continue;const state=localStore[key]?.status;if(!state)continue;let entry=statusByKey.get(match[1]);if(!entry){entry=[];statusByKey.set(match[1],entry)}entry.push(state)}
- box.innerHTML=activeRecord.tests.map((t,i)=>{let localStatus;
- if(apiOnline&&t?.serverStatus)localStatus=t.serverStatus;
- else {const states=statusByKey.get(t.key)||[];localStatus=states.length&&states.every(x=>x==='approved')?'approved':states.some(x=>x==='saved'||x==='approved')?'saved':'pending'}
- const st=v55StatusFor(t,localStatus);return `<button class="v55-test-tab ${i===v55TestIndex?'active':''}" onclick="v55OpenTest(${i})"><i class="v55-dot ${st.c}"></i>${escapeHtml(t.name)} · ${st.label}</button>`}).join('')}
+async function v55RenderTabs(){const box=document.getElementById('v55TestTabs');if(!activeRecord||!activeRecord.tests.length){box.innerHTML='<span class="muted">No tests in invoice.</span>';return}box.innerHTML=activeRecord.tests.map((t,i)=>{const st=v55StatusFor(t);return `<button class="v55-test-tab ${i===v55TestIndex?'active':''}" onclick="v55OpenTest(${i})"><i class="v55-dot ${st.c}"></i>${escapeHtml(t.name)} · ${st.label}</button>`}).join('')}
 async function v55OpenTest(i){if(!activeRecord||!activeRecord.tests.length)return;v55TestIndex=Math.max(0,Math.min(i,activeRecord.tests.length-1));const t=activeRecord.tests[v55TestIndex],params=await v55GetParams(t),saved=readResults(),st=v55StatusFor(t);await v55RenderTabs();document.getElementById('v55TestName').textContent=t.name;document.getElementById('v55TestMeta').textContent=`Test ${v55TestIndex+1} of ${activeRecord.tests.length} • ${params.length} parameter${params.length===1?'':'s'}`;document.getElementById('v55CurrentStatus').innerHTML=`<span class="status-pill"><i class="dot ${st.c}"></i>${st.label}</span>`;document.getElementById('v55ResultBody').innerHTML=params.map((p,k)=>{if(p[0]==='__SUBHEADING__')return `<tr class="v57-diff-entry"><td colspan="4">DIFFERENTIAL LEUKOCYTES COUNT:</td></tr>`;const cbcDiffHeading=/^cbc\b/i.test(String(t.name||''))&&/^neutrophils$/i.test(String(p[0]||''))?`<tr class="v57-diff-entry"><td colspan="4">DIFFERENTIAL LEUKOCYTES COUNT:</td></tr>`:'';const sk=t.key+'_'+k,old=saved[sk]?.result||'',f=resultFlag(old,p[2]||'');return `${cbcDiffHeading}<tr><td><b>${escapeHtml(p[0])}</b></td><td>${escapeHtml(p[1]||'—')}</td><td>${escapeHtml(p[2]||'—')}</td><td><div class="v56-result-wrap"><span class="v56-range-arrow ${f==='H'?'high':f==='L'?'low':''}">${f==='H'?'↑':f==='L'?'↓':''}</span><input class="v55-entry" data-key="${escapeHtml(sk)}" data-param="${escapeHtml(p[0])}" data-parameter-id="${escapeHtml(p[3]||'')}" data-ref="${escapeHtml(p[2]||'')}" value="${escapeHtml(old)}" oninput="v55Flag(this)" onkeydown="v55Enter(event,this)"></div></td></tr>`}).join('');if(String(t.name||'').trim().toUpperCase()==='PT / INR'){rayyanInrRecalculate();}rayyanQualitativeEntry();document.getElementById('v55Remarks').value=saved[t.key+'__remarks']?.result||'';document.getElementById('v55Status').textContent='';setTimeout(()=>{v140CbcDiffTotal();document.querySelector('#v55ResultBody .v55-entry')?.focus()},50)}
 function v140CbcDiffTotal(){
  const box=document.getElementById('v140CbcDiffTotal');
@@ -10039,13 +10041,86 @@ body.rayyan-auth-ready #rayyanSessionBar{display:flex}
   function setStatus(msg){const el=document.getElementById('v55Status');if(el)el.textContent=msg||''}
   function errorText(e){return e?.message||String(e||'Database error')}
 
+  /* QA approved-only age/sex rule resolution. Never use draft rules. */
+  let rayyanApprovedRulesPromise=null;
+  async function rayyanApprovedRules(){
+    if(!rayyanApprovedRulesPromise){
+      rayyanApprovedRulesPromise=apiRequest('/api/reference-rules/approved')
+        .then(data=>{if(!Array.isArray(data?.rules))throw new Error('Invalid approved reference rules response');return data.rules;})
+        .catch(error=>{rayyanApprovedRulesPromise=null;console.error('Approved reference rules unavailable:',error);throw error;});
+    }
+    return rayyanApprovedRulesPromise;
+  }
+  function rayyanAdultContext(){
+    const patient=activeRecord?.patientData||{};
+    const raw=String(patient.age??'').trim();
+    const fallback=String(activeRecord?.ageSex||'').split('/')[0].trim();
+    const ageText=raw||fallback;
+    // Explicit years only. Do not interpret months, days, blank or '00' as years.
+    const match=ageText.match(/^(\d{1,3})(?:\s*(?:y|yr|yrs|year|years))?$/i);
+    const age=match?Number(match[1]):null;
+    const sexText=String(patient.gender||String(activeRecord?.ageSex||'').split('/')[1]||'').trim().toLowerCase();
+    const sex=sexText==='male'?'male':sexText==='female'?'female':null;
+    return {age:age!==null&&age>0?age:null,sex};
+  }
+  function rayyanApprovedInterval(parameter,rules,context){
+    if(context.age===null)return null;
+    const matches=rules.filter(rule=>{
+      if(String(rule.parameter_id)!==String(parameter.id))return false;
+      if(String(rule.unit||'').trim().toLowerCase()!==String(parameter.unit||'').trim().toLowerCase())return false;
+      const sex=String(rule.sex||'any').toLowerCase();
+      if(sex!=='any' && (!context.sex||sex!==context.sex))return false;
+      const min=rule.age_min_years===null?null:Number(rule.age_min_years);
+      const max=rule.age_max_years===null?null:Number(rule.age_max_years);
+      if(min!==null&&context.age<min)return false;
+      // Inclusive age boundaries: overlapping rules are rejected below.
+      if(max!==null&&context.age>max)return false;
+      return rule.low!==null||rule.high!==null;
+    });
+    // Reject ambiguous overlapping ranges rather than guessing.
+    if(matches.length!==1)return null;
+    const r=matches[0];
+    const lo=r.low===null?null:Number(r.low),hi=r.high===null?null:Number(r.high);
+    if((lo!==null&&!Number.isFinite(lo))||(hi!==null&&!Number.isFinite(hi)))return null;
+    return lo!==null&&hi!==null?`${lo}–${hi}`:lo!==null?`>=${lo}`:`<=${hi}`;
+  }
+
+  /* Clinician-confirmed printed IgE adult intervals; never apply to children or unknown sex/age. */
+  function rayyanSpecialApprovedInterval(parameter,context){
+    const name=String(parameter.parameter_name||'').trim().toLowerCase();
+    const unit=String(parameter.unit||'').trim().toLowerCase().replace(/\s/g,'');
+    if(!/^(ige(?:\s+level)?|immunoglobulin\s*e(?:\s+level)?)$/i.test(name))return null;
+    if(unit!=='iu/ml'&&unit!=='iu/m l')return null;
+    if(context.age===null||context.age<18)return null;
+    if(context.sex==='male')return '0–250';
+    if(context.sex==='female')return '0–175';
+    return null;
+  }
+  function rayyanIsSpecialBelow(parameter){
+    return [parameter.ref_male,parameter.ref_female,parameter.ref_children]
+      .some(v=>/see\s+below/i.test(String(v||'')));
+  }
   /* Preserve DB parameter IDs while keeping the existing array shape used by reports/UI. */
   window.getDatabaseParameters=async function(testId){
     try{
       if(!testId || !apiOnline) return [];
-      const data=await apiRequest(`/api/tests/${testId}/parameters`);
-      return (data||[]).map(p=>[p.parameter_name||'',p.unit||'',rayyanPatientReferenceRange(p),p.id||p.parameter_id||'',p.critical_low??'',p.critical_high??'']);
-    }catch(error){console.error('Parameter API error:',error);return []}
+      const [data,rules]=await Promise.all([apiRequest(`/api/tests/${testId}/parameters`),rayyanApprovedRules()]);
+      const context=rayyanAdultContext();
+      return (data||[]).map(p=>{
+        const relevant=rules.filter(r=>String(r.parameter_id)===String(p.id));
+        const matched=rayyanApprovedInterval(p,rules,context);
+        const fallback=relevant.length?null:rayyanSpecialApprovedInterval(p,context);
+        // An approved age/sex rule exists for this parameter, but no unique matching
+        // rule was found for this patient: do not silently use generic sex ranges.
+        // "See Below" is deliberately non-numeric, so no H/L or graph is inferred.
+        const resolvedRef = matched || (relevant.length ? '(See Below)' : (fallback || rayyanPatientReferenceRange(p)));
+        return [p.parameter_name||'',p.unit||'',resolvedRef,p.id||p.parameter_id||'',p.critical_low??'',p.critical_high??''];
+      });
+    }catch(error){
+      console.error('Parameter/reference-rule API error:',error);
+      setStatus('Reference rules unavailable — results not loaded. Please retry or contact administrator.');
+      return [];
+    }
   };
 
   function v135Norm(v){return String(v||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim()}
@@ -10100,11 +10175,13 @@ body.rayyan-auth-ready #rayyanSessionBar{display:flex}
        This prevents duplicate/similar ELISA names from mapping a result to another test. */
     const testId=t?.id || await resolveTestId(t);
     if(!testId)throw new Error(`Database test mapping missing for ${t?.name||'this test'}.`);
-    const rows=await apiRequest(`/api/tests/${encodeURIComponent(testId)}/parameters`);
+    // Reuse the effective approved-rule-aware loader for entry and report mapping.
+    // Never silently replace an unapproved '(See Below)' range with an assumed interval.
+    const rows=await window.getDatabaseParameters(testId);
     const map=new Map();
     (rows||[]).forEach(p=>{
-      const key=v135Norm(p.parameter_name);
-      if(key)map.set(key,{id:p.id||p.parameter_id,name:p.parameter_name||'',unit:p.unit||'',ref:rayyanPatientReferenceRange(p)});
+      const key=v135Norm(p[0]);
+      if(key)map.set(key,{id:p[3]||'',name:p[0]||'',unit:p[1]||'',ref:p[2]||''});
     });
     return map;
   }
@@ -12526,8 +12603,8 @@ function printProReport(key){const d=proReportData[key];if(!d)return alert('Plea
       if(!String(value).trim() || !Number.isFinite(Number(value)))return;
       const st=valueStatus(value,p[2]);
       const pos=graphPosition(value,p[2]);
-      const statusClass=String(st||'Normal').toLowerCase();
-      const statusText=st==='High'?'High':st==='Low'?'Low':'Normal';
+      const statusClass=String(st||'Not Evaluated').toLowerCase();
+      const statusText=st==='High'?'High':st==='Low'?'Low':st==='Normal'?'Normal':'Not Evaluated';
       rows.push('<div class="graph-row-v41"><div class="graph-test-v41">'+escapeHtml(p[0])+'</div><div class="graph-scale-v41"><span class="graph-zone-v41 graph-low-v41"></span><span class="graph-zone-v41 graph-normal-v41"></span><span class="graph-zone-v41 graph-high-v41"></span><span class="graph-boundary-v41 graph-boundary-low-v41"></span><span class="graph-boundary-v41 graph-boundary-high-v41"></span><span class="graph-marker-v41" style="left:'+pos+'%"></span></div><div class="graph-range-v41">'+escapeHtml(p[2]||'—')+'</div><div class="graph-value-v41 '+statusClass+'">'+escapeHtml(value)+'</div><div class="graph-status-v41 '+statusClass+'">'+statusText+'</div></div>');
     });
     if(!rows.length)return '';
