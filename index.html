@@ -4783,8 +4783,10 @@ document.addEventListener('DOMContentLoaded',()=>{const tb=document.getElementBy
 
  // Open Patient Records automatically with fresh DB data.
  document.addEventListener('click',e=>{
+   // Patient Records still refreshes on entry. Reports uses the DB-authoritative
+   // Results Center snapshot in page('reports'); do not launch a second full
+   // patients-table sync and queue rebuild on the same navigation click.
    const b=e.target.closest('[data-page="samples"]'); if(b)setTimeout(loadPatientRecords,80);
-   const r=e.target.closest('[data-page="reports"]'); if(r)setTimeout(async()=>{await window.v68SyncDatabasePatients(); if(typeof buildConnectedQueue==='function')buildConnectedQueue(); if(typeof renderResultQueue==='function')renderResultQueue()},80);
  });
 
  // Ensure report/result patient header contains complete data and TR.
