@@ -3474,7 +3474,7 @@ const doctorApprovedSql=`EXISTS(SELECT 1 FROM test_results tr WHERE tr.invoice_t
 async function doctorReport(invoiceTestId,doctorId=null){
   const r=await pool.query(`SELECT it.id AS invoice_test_id,i.invoice_no,p.mr_number,p.patient_name,p.father_husband,p.phone,p.cnic,p.registration_location,p.age,p.gender,p.ref_by,i.created_at AS registration_date,t.name AS test_name,t.department AS test_department,it.result_remarks,d.name AS doctor_name FROM invoice_tests it JOIN invoices i ON i.id=it.invoice_id JOIN patients p ON p.id=i.patient_id JOIN doctors d ON d.id=p.doctor_id JOIN tests t ON t.id=it.test_id WHERE it.id=$1 AND ($2::bigint IS NULL OR p.doctor_id=$2) AND d.active=true AND ${doctorApprovedSql} LIMIT 1`,[invoiceTestId,doctorId]);
   if(!r.rowCount)return null;
-  const values=await pool.query(`SELECT tp.parameter_name,tp.unit,tp.ref_male,tp.ref_female,tp.ref_children,tp.sort_order,tr.result_value,tr.approved_at FROM test_results tr JOIN test_parameters tp ON tp.id=tr.parameter_id WHERE tr.invoice_test_id=$1 AND tr.status='approved' AND tr.approved_at IS NOT NULL ORDER BY tp.sort_order,tp.id`,[invoiceTestId]);
+  const values=await pool.query(`SELECT tp.parameter_name,tp.unit,tp.ref_male,tp.ref_female,tp.ref_children,tp.sort_order,tr.result_value,tr.approved_at,COALESCE(tp.interpretation,'') AS interpretation FROM test_results tr JOIN test_parameters tp ON tp.id=tr.parameter_id WHERE tr.invoice_test_id=$1 AND tr.status='approved' AND tr.approved_at IS NOT NULL ORDER BY tp.sort_order,tp.id`,[invoiceTestId]);
   return {...r.rows[0],results:values.rows};
 }
 app.post('/api/doctor-portal/login',doctorThrottle,async(req,res)=>{
