@@ -6,11 +6,13 @@ import jwt from "jsonwebtoken";
 import { createHmac } from 'node:crypto';
 import pg from 'pg';
 import path from 'path';
+import compression from 'compression';
 import { fileURLToPath } from 'url';
 
 dotenv.config();
 const { Pool } = pg;
 const app = express();
+app.use(compression());
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // Point #12 / Hosting Stage 1: fail closed on unsafe production configuration.
 const isProduction = process.env.NODE_ENV === 'production';
