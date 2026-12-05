@@ -13838,43 +13838,29 @@ function rayyanQualitativeEntry(){
   };
 })();
 </script>
-<!-- v200 PERF FIX: Enter Result par dobara Full Sync mat karo -->
-<script id="rayyan-v200-perf-fix">
+<!-- v201 PERF FIX: Snapshot fetch ko cache karo -->
+<script id="rayyan-v201-perf-fix">
 (function(){
-  // 1) Agar Snapshot 45 sec se fresh hai, to sync() ko turant wapis bhejo
-  const origSync = window.rayyanSyncResultsCenter;
-  if(typeof origSync === 'function' && !origSync.__v200){
-    let lastSyncAt = 0;
-    const cached = async function(){
+  if(window.fetch.__v201) return;
+  const origFetch = window.fetch.bind(window);
+  const cache = new Map();
+  window.fetch = async function(url, opts){
+    const u = String(url || '');
+    // Sirf snapshot wali calls ko cache karo
+    if(u.includes('/api/results-center/snapshot')){
       const now = Date.now();
-      if(window.rayyanLiveSnapshot && (now - lastSyncAt) < 45000){
-        return window.rayyanLiveSnapshot ? 1 : 0;
+      const hit = cache.get(u);
+      if(hit && (now - hit.t) < 45000){
+        return hit.res.clone();
       }
-      const r = await origSync.apply(this, arguments);
-      lastSyncAt = Date.now();
-      return r;
-    };
-    cached.__v200 = true;
-    window.rayyanSyncResultsCenter = cached;
-    // Purana sync() bhi isi ko use kare
-    window.sync = cached;
-  }
-
-  // 2) openResultByKey par alag se Full Sync mat karo - List wala Snapshot hi kaafi hai
-  // Ye wala wrapper sab se aakhir mein chalta hai, is liye ye jeet jayega
-  setTimeout(()=>{
-    const baseOpen = window.openResultByKey;
-    if(typeof baseOpen === 'function' && !baseOpen.__v200){
-      const fastOpen = async function(encoded){
-        // Agar Snapshot pehle se hai, to seedha kholo, Sync ka wait mat karo
-        if(window.rayyanLiveSnapshot){
-          return baseOpen.apply(this, arguments);
-        }
-        return baseOpen.apply(this, arguments);
-      };
-      fastOpen.__v200 = true;
-      window.openResultByKey = fastOpen;
+      const res = await origFetch(url, opts);
+      if(res.ok){
+        try{ cache.set(u, { t: now, res: res.clone() }); }catch(e){}
+      }
+      return res;
     }
-  }, 500);
+    return origFetch(url, opts);
+  };
+  window.fetch.__v201 = true;
 })();
 </script>
