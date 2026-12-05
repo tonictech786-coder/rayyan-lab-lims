@@ -13864,3 +13864,52 @@ function rayyanQualitativeEntry(){
   window.fetch.__v201 = true;
 })();
 </script>
+<!-- v203 PERF FIX: Result Center me sirf TODAY dikhao -->
+<script id="rayyan-v203-perf-fix">
+(function(){
+  if(window.fetch.__v203) return;
+  const origFetch = window.fetch.bind(window);
+
+  // Aaj ki tareekh - Pakistan Time
+  function todayStr(){
+    const d = new Date(new Date().toLocaleString('en-US',{timeZone:'Asia/Karachi'}));
+    const y = d.getFullYear();
+    const m = String(d.getMonth()+1).padStart(2,'0');
+    const day = String(d.getDate()).padStart(2,'0');
+    return y+'-'+m+'-'+day; // 2026-12-05 jaisa
+  }
+
+  window.fetch = async function(url, opts){
+    const u = String(url || '');
+    const res = await origFetch(url, opts);
+
+    // Sirf snapshot par lagao, Search par NAHI
+    if(u.includes('/api/results-center/snapshot')){
+      // Agar URL me pehle se search / date hai to chhero mat
+      if(u.includes('search=') || u.includes('query=') || u.includes('patient') || u.includes('from=') || u.includes('date=')){
+        return res;
+      }
+      try{
+        const data = await res.clone().json();
+        const arr = Array.isArray(data) ? data : (data.data || data.items || data.results || data.rows || []);
+        if(!Array.isArray(arr) || arr.length === 0) return res;
+
+        const today = todayStr();
+        const filtered = arr.filter(row => {
+          const v = row.created_at || row.invoice_date || row.date || row.createdAt || row.invoice_created_at || '';
+          return String(v).startsWith(today);
+        });
+
+        // Agar kisi row me date hi nahi mili to purana data wapas de do - khaali nahi karenge
+        const hasDateField = arr.some(r => r.created_at || r.invoice_date || r.date);
+        if(!hasDateField) return res;
+
+        const out = Array.isArray(data) ? filtered : {...data, data: filtered, total: filtered.length};
+        return new Response(JSON.stringify(out), {status:200, headers:{'Content-Type':'application/json'}});
+      }catch(e){ return res; }
+    }
+    return res;
+  };
+  window.fetch.__v203 = true;
+})();
+</script>
