@@ -13913,3 +13913,42 @@ function rayyanQualitativeEntry(){
   window.fetch.__v203 = true;
 })();
 </script>
+<!-- v204 FIX: Oopar wale Counts bhi sirf TODAY ke dikhao -->
+<script id="rayyan-v204-counts-fix">
+(function(){
+  if(window.__v204) return; window.__v204 = true;
+
+  function fixCounts(){
+    // Table ki Rows gino - jo nazar aa rahi hain wo hi Aaj ki hain
+    const rows = document.querySelectorAll('table tbody tr');
+    if(!rows || rows.length === 0) return;
+
+    let all = 0, pending = 0, saved = 0, approved = 0;
+    rows.forEach(r => {
+      const txt = r.innerText || '';
+      if(!txt.trim()) return;
+      all++;
+      if(txt.includes('Pending')) pending++;
+      else if(txt.includes('Saved')) saved++;
+      else if(txt.includes('Approved')) approved++;
+    });
+    if(all === 0) return;
+
+    // Buttons dhoondo aur Number badlo
+    document.querySelectorAll('button, a, div, span').forEach(el => {
+      const t = el.innerText || '';
+      // Sirf chhote Buttons ko pakro, poori Table ko nahi
+      if(el.children.length > 2) return;
+      if(t.includes('All Results')) el.innerText = 'All Results ' + all;
+      else if(t.trim().startsWith('Pending')) el.innerText = 'Pending ' + pending;
+      else if(t.trim().startsWith('Saved')) el.innerText = 'Saved ' + saved;
+      else if(t.trim().startsWith('Approved')) el.innerText = 'Approved ' + approved;
+    });
+  }
+
+  // Har 1 second baad check karo, kyunke Data thora late aata hai
+  setInterval(fixCounts, 1000);
+  // Refresh / Search par bhi dobara chalao
+  document.addEventListener('click', ()=> setTimeout(fixCounts, 1500));
+})();
+</script>
